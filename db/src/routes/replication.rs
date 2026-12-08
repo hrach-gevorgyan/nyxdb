@@ -185,8 +185,8 @@ pub(super) fn revision_chain(doc: &Value) -> Option<Vec<crate::revtree::RevId>> 
                     .enumerate()
                     .filter_map(|(i, hash)| {
                         let hash = hash.as_str()?;
-                        let gen = start.checked_sub(i as u64)?;
-                        Some(format!("{gen}-{hash}"))
+                        let generation = start.checked_sub(i as u64)?;
+                        Some(format!("{generation}-{hash}"))
                     })
                     .collect(),
             )

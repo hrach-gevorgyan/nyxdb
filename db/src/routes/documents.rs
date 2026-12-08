@@ -48,11 +48,10 @@ pub(super) fn revision_body(tree: &RevTree, id: &str, rev: &str, node: &RevNode,
     if node.deleted {
         body["_deleted"] = json!(true);
     }
-    if revs {
-        if let Some((start, ids)) = tree.revisions(rev) {
+    if revs
+        && let Some((start, ids)) = tree.revisions(rev) {
             body["_revisions"] = json!({"start": start, "ids": ids});
         }
-    }
     body
 }
 
@@ -301,13 +300,13 @@ pub(super) fn apply_app_write(tree: &mut RevTree, requested_parent: Option<Strin
         Some(rev) if tree.is_leaf(&rev) => Some(rev),
         _ => tree.winner().cloned(),
     };
-    let gen = parent
+    let generation = parent
         .as_ref()
         .and_then(|r| r.split_once('-'))
         .and_then(|(g, _)| g.parse::<u64>().ok())
         .unwrap_or(0)
         + 1;
-    let rev = format!("{gen}-{:x}", rev_hash(parent.as_deref(), deleted, &body));
+    let rev = format!("{generation}-{:x}", rev_hash(parent.as_deref(), deleted, &body));
     tree.nodes.insert(rev.clone(), RevNode { parent, deleted, body });
     rev
 }
@@ -348,9 +347,9 @@ pub(super) async fn delete_doc(
                     _ => return Err(deleted()),
                 },
             };
-            let gen = parent.split_once('-').and_then(|(g, _)| g.parse::<u64>().ok()).unwrap_or(0) + 1;
+            let generation = parent.split_once('-').and_then(|(g, _)| g.parse::<u64>().ok()).unwrap_or(0) + 1;
             let body = json!({});
-            let rev = format!("{gen}-{:x}", rev_hash(Some(&parent), true, &body));
+            let rev = format!("{generation}-{:x}", rev_hash(Some(&parent), true, &body));
             tree.nodes.insert(rev.clone(), RevNode { parent: Some(parent), deleted: true, body });
             Ok(rev)
         })

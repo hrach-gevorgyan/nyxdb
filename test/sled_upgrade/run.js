@@ -58,12 +58,19 @@ async function main() {
     await old.stop({ keepData: true });
 
     // Killed later and later, until one start gets through.
+    // Including right while sled writes a snapshot: it leaves this behind,
+    // and v0.1.8 could then never open the store again.
+    fs.writeFileSync(path.join(dir, "snap.0000000000FFFFFF.generating"), "");
     let kills = 0, duringCopy = 0;
     for (let wait = 15; ; wait += 15) {
       const child = spawn(BIN, [], { env: { ...process.env, NYXDB_USER: "test", NYXDB_PASSWORD: "test-pass", NYXDB_DATA: dir, NYXDB_ADDR: `127.0.0.1:${PORT}`, RUST_LOG: "info" }, stdio: "ignore" });
       const exited = new Promise((r) => child.once("exit", r));
+      let gaveUp = null;
+      child.once("exit", (code) => (gaveUp ??= code));
       await sleep(wait);
+      if (gaveUp !== null) throw new Error(`the server gave up by itself (exit ${gaveUp}) after ${kills} kills; its data is in ${dir}`);
       const copying = fs.existsSync(path.join(dir, "importing.sqlite"));
+      gaveUp = -1;
       child.kill("SIGKILL");
       await exited;
       kills++;
@@ -83,9 +90,9 @@ async function main() {
     const again = await spawnServer({ port: PORT, dataDir: dir });
     check("it doesn't import twice", (await call(again, "GET", "/up/new")).n === 1);
     await again.stop({ keepData: true });
+    removeDir(dir);
   } finally {
     await old.stop({ keepData: true });
-    removeDir(dir);
   }
   finish("The sled store survives its upgrade whole");
 }

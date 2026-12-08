@@ -6,9 +6,8 @@
 use crate::blobs::{BlobStore, SweepStats};
 use crate::changes::{ChangeEvent, ChangeFeed};
 use crate::kv::{Store, Tree};
-use crate::revtree::{RevId, RevNode, RevTree, REVS_LIMIT};
-use bincode::Options;
-use serde::{Deserialize, Serialize};
+use crate::revtree::{RevNode, RevTree, REVS_LIMIT};
+use crate::codec::{StoredNode, StoredTree};
 use std::fmt;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -58,41 +57,6 @@ impl From<crate::kv::Error> for StorageError {
 }
 
 pub type StorageResult<T> = Result<T, StorageError>;
-
-/// `bincode::serialize`/`deserialize` (the top-level convenience
-/// functions) use fixed-width 8-byte integers and 8-byte length
-/// prefixes for every `String`/`Vec`, even for tiny values — confirmed
-/// in bincode's own source (`config/legacy.rs`). Varint encoding shrinks
-/// every one of those length prefixes and integer fields for the small
-/// values that dominate here (a handful of revisions, short strings),
-/// with no change to what's actually stored — pure encoding-density win,
-/// unlike the reverted dictionary-compression attempt which changed the
-/// underlying format. See `doc/BENCHMARKS.md`.
-fn bincode_options() -> impl bincode::Options {
-    bincode::DefaultOptions::new().with_varint_encoding()
-}
-
-/// On-disk encoding for a `RevTree`. JSON-wrapping the tree directly
-/// (as an earlier version of this code did) repeats field names
-/// (`"parent"`, `"deleted"`, `"body"`) and the `HashMap` key for every
-/// single revision, which is pure overhead per-value
-/// compression can't fully reclaim (each value is compressed
-/// independently, so there's no cross-document dictionary to lean on —
-/// see `doc/BENCHMARKS.md`). `bincode` can't handle `serde_json::Value`
-/// directly (`DeserializeAnyNotSupported` — hit this once already, see
-/// `doc/changelog.md`), so the doc body is kept as pre-serialized raw
-/// JSON bytes instead of asking bincode to understand its shape.
-#[derive(Serialize, Deserialize)]
-struct StoredNode {
-    parent: Option<RevId>,
-    deleted: bool,
-    body: Vec<u8>,
-}
-
-#[derive(Serialize, Deserialize, Default)]
-struct StoredTree {
-    nodes: Vec<(RevId, StoredNode)>,
-}
 
 impl TryFrom<&RevTree> for StoredTree {
     type Error = serde_json::Error;
@@ -498,9 +462,7 @@ impl Db {
     pub fn get_tree(&self, doc_id: &str) -> StorageResult<Option<RevTree>> {
         let Some(bytes) = self.docs.get(doc_id)? else { return Ok(None) };
         let bytes = decode_doc(&bytes).map_err(|e| StorageError::Corrupt(format!("{doc_id:?}: {e}")))?;
-        let stored: StoredTree = bincode_options()
-            .deserialize(&bytes)
-            .map_err(|e| StorageError::Corrupt(format!("revtree for {doc_id:?}: {e}")))?;
+        let stored = crate::codec::decode(&bytes).map_err(|e| StorageError::Corrupt(format!("revtree for {doc_id:?}: {e}")))?;
         let tree = RevTree::try_from(stored)
             .map_err(|e| StorageError::Corrupt(format!("doc body JSON for {doc_id:?}: {e}")))?;
         Ok(Some(tree))
@@ -648,9 +610,7 @@ impl Db {
             .map(|(doc_id, tree, seq)| {
                 let stored = StoredTree::try_from(tree)
                     .map_err(|e| StorageError::Corrupt(format!("failed to encode doc body for {doc_id:?}: {e}")))?;
-                let bytes = bincode_options()
-                    .serialize(&stored)
-                    .map_err(|e| StorageError::Corrupt(format!("failed to encode revtree for {doc_id:?}: {e}")))?;
+                let bytes = crate::codec::encode(&stored);
                 let winner = tree.winner().map(|rev| encode_winner(rev, tree.nodes[rev].deleted));
                 Ok((*doc_id, encode_doc(&bytes), *seq, winner))
             })
@@ -1124,8 +1084,8 @@ mod tests {
         let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
         db.try_update_trees(&id_refs, &feed, |i, tree| {
             let parent = tree.winner().cloned();
-            let gen = parent.as_ref().map_or(1, |_| 2);
-            tree.nodes.insert(format!("{gen}-{i}"), RevNode { parent, deleted: i % 2 == 0, body: json!({}) });
+            let generation = parent.as_ref().map_or(1, |_| 2);
+            tree.nodes.insert(format!("{generation}-{i}"), RevNode { parent, deleted: i % 2 == 0, body: json!({}) });
             Ok::<_, ()>(())
         })
         .unwrap();
@@ -1161,8 +1121,8 @@ mod tests {
                     return Err("rejected");
                 }
                 let parent = tree.winner().cloned();
-                let gen = parent.as_ref().map_or(1, |p| p[..1].parse::<u64>().unwrap() + 1);
-                let rev = format!("{gen}-{i}");
+                let generation = parent.as_ref().map_or(1, |p| p[..1].parse::<u64>().unwrap() + 1);
+                let rev = format!("{generation}-{i}");
                 tree.nodes.insert(rev.clone(), RevNode { parent, deleted: false, body: serde_json::json!({ "i": i }) });
                 Ok(rev)
             })
@@ -1190,8 +1150,8 @@ mod tests {
         let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
         db.try_update_trees(&id_refs, &feed, |i, tree| {
             let parent = tree.winner().cloned();
-            let gen = if parent.is_some() { 2 } else { 1 };
-            tree.nodes.insert(format!("{gen}-{i}"), RevNode { parent, deleted: false, body: serde_json::json!({}) });
+            let generation = if parent.is_some() { 2 } else { 1 };
+            tree.nodes.insert(format!("{generation}-{i}"), RevNode { parent, deleted: false, body: serde_json::json!({}) });
             Ok::<_, ()>(())
         })
         .unwrap();

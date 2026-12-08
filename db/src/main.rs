@@ -75,11 +75,10 @@ async fn main() {
 
     let data_dir = std::env::var("NYXDB_DATA").unwrap_or_else(|_| "./data".into());
     // Accepted from older setups, no longer used: documents are lz4 (storage.rs).
-    if let Ok(level) = std::env::var("NYXDB_COMPRESSION_LEVEL") {
-        if !level.parse::<i32>().is_ok_and(|level| (1..=22).contains(&level)) {
+    if let Ok(level) = std::env::var("NYXDB_COMPRESSION_LEVEL")
+        && !level.parse::<i32>().is_ok_and(|level| (1..=22).contains(&level)) {
             fail(EXIT_CONFIG, &format!("NYXDB_COMPRESSION_LEVEL must be an integer from 1 to 22, got {level:?}"));
         }
-    }
     // The page cache. Attachment bytes are files and never enter it.
     let cache_mb: usize = match std::env::var("NYXDB_CACHE_MB") {
         Err(_) => 32,

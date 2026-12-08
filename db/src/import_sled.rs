@@ -23,7 +23,24 @@ fn converted(tree: &str, value: &[u8]) -> Vec<u8> {
     if tree.ends_with("::docs") { encode_doc(value) } else { value.to_vec() }
 }
 
+/// Killed while writing a snapshot, sled leaves it behind under a
+/// `.generating` name and then refuses to open at all, calling its data
+/// corrupt. The snapshot only speeds up opening; everything is in the log.
+fn remove_unfinished_snapshots(dir: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("snap.") && name.ends_with(".generating") {
+            tracing::warn!("removing {name}, which sled left unfinished");
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 fn open_sled(dir: &Path) -> Result<sled::Db, String> {
+    remove_unfinished_snapshots(dir).map_err(|e| format!("can't use the data folder {dir:?}: {e}"))?;
     // sled may panic on damaged files: report it as one line, not a panic.
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
@@ -89,11 +106,10 @@ fn copy(old: &sled::Db, new: &kv::Store) -> Outcome<usize> {
                 Ok(())
             })?;
         }
-        if name.ends_with("::seq") {
-            if let Some((seq, _)) = from.last()? {
+        if name.ends_with("::seq")
+            && let Some((seq, _)) = from.last()? {
                 last_id = last_id.max(seq.as_ref().try_into().map(u64::from_be_bytes).unwrap_or(0));
             }
-        }
     }
     new.raise_ids_above(last_id)?;
     Ok(copied)

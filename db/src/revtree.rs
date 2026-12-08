@@ -175,7 +175,7 @@ impl RevTree {
 
 fn split_rev(rev: &str) -> (u64, &str) {
     match rev.split_once('-') {
-        Some((gen, hash)) => (gen.parse().unwrap_or(0), hash),
+        Some((generation, hash)) => (generation.parse().unwrap_or(0), hash),
         None => (0, rev),
     }
 }
@@ -376,11 +376,11 @@ mod tests {
         let mut tree = RevTree::default();
         tree.nodes.insert("1-aaa".into(), node(None));
         tree.nodes.insert("2-aaa".into(), node(Some("1-aaa")));
-        // Branch A: forks at gen 2, runs to gen 5.
+        // Branch A: forks at generation 2, runs to generation 5.
         tree.nodes.insert("3-aaa".into(), node(Some("2-aaa")));
         tree.nodes.insert("4-aaa".into(), node(Some("3-aaa")));
         tree.nodes.insert("5-aaa".into(), node(Some("4-aaa")));
-        // Branch B: forks at gen 2, runs to gen 4 (shorter -> loses).
+        // Branch B: forks at generation 2, runs to generation 4 (shorter -> loses).
         tree.nodes.insert("3-bbb".into(), node(Some("2-aaa")));
         tree.nodes.insert("4-bbb".into(), node(Some("3-bbb")));
 

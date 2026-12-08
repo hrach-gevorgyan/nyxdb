@@ -2,29 +2,28 @@
 name = "nyxdb"
 description = "NyxDB — a from-scratch reimplementation of CouchDB's replication protocol in Rust"
 version = "0.1.8"
-edition = "2021"
+edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-axum = "0.7"
+axum = "0.8"
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-bincode = "1"
 rusqlite = { version = "0.43", features = ["bundled"] }
-lz4_flex = { version = "0.11", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
+lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 # Only to read a store from v0.1.8 or earlier (import_sled.rs).
 sled = { version = "0.34", features = ["compression"] }
-sha2 = "0.10"
-md-5 = "0.10"
-tower-http = { version = "0.5", features = ["cors", "trace", "normalize-path"] }
+sha2 = "0.11"
+md-5 = "0.11"
+tower-http = { version = "0.7", features = ["cors", "trace", "normalize-path"] }
 tower = "0.5"
 futures = "0.3"
 http-body = "1"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 socket2 = "0.6"
-base64 = "0.22"
+base64 = "0.23"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }

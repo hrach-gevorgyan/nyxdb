@@ -28,7 +28,8 @@ use sha2::{Digest, Sha256};
 
 /// Internal content address: what `Db::attachments` is keyed by.
 fn content_key(bytes: &[u8]) -> String {
-    format!("sha256-{:x}", Sha256::digest(bytes))
+    let hex: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+    format!("sha256-{hex}")
 }
 
 #[cfg(test)]

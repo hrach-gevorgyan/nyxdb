@@ -30,6 +30,17 @@ slower at single writes, and much younger.
   as for a damaged store.
 - `NYXDB_COMPRESSION_LEVEL` is still accepted and checked but does nothing.
 
+**A hard kill at the wrong moment no longer locks the store.** Killed while
+writing a snapshot, sled leaves an empty `snap.*.generating` file and then
+refuses to open, calling its data corrupt; v0.1.8 exits 3 on it, and Offlog
+starts a fresh store. Found by killing the upgrade over and over. The
+upgrade removes such a file and copies everything.
+
+**Dependencies are current:** axum 0.8, tower-http 0.7, sha2 and md-5 0.11,
+base64 0.23, Rust edition 2024. bincode, abandoned by its authors, is
+replaced by `db/src/codec.rs`, which writes the same bytes. sled remains
+only to read old stores.
+
 Tests: `test/sled_upgrade` (v0.1.8 writes the data; this build is killed
 again and again mid-copy; nothing may differ), `test/startup` damages the
 new file.
