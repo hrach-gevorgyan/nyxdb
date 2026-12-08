@@ -2,6 +2,8 @@ pub mod attachments;
 pub mod auth;
 pub mod blobs;
 pub mod changes;
+pub mod import_sled;
+pub mod kv;
 pub mod limits;
 pub mod maintenance;
 pub mod revtree;

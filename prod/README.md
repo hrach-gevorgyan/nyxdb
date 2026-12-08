@@ -26,4 +26,4 @@ Keep `credentials.json` out of version control (already in
 - CORS is disabled by default. Set `NYXDB_CORS_ORIGINS` (comma-
   separated, no wildcard) if a browser/WebView client needs it.
 - Rate limiting / abuse protection on `_bulk_docs` — none yet.
-- Backup strategy for the sled data directory.
+- Backup strategy for the data directory.

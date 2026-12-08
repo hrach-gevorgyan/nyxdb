@@ -9,7 +9,7 @@
 <p align="center">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white">
   <img alt="axum" src="https://img.shields.io/badge/axum-000000?style=flat-square">
-  <img alt="sled" src="https://img.shields.io/badge/sled-embedded%20KV-000000?style=flat-square">
+  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-003B57?style=flat-square&logo=sqlite&logoColor=white">
   <img alt="CouchDB protocol" src="https://img.shields.io/badge/protocol-CouchDB%20replication-E2041B?style=flat-square&logo=apachecouchdb&logoColor=white">
   <img alt="PouchDB compatible" src="https://img.shields.io/badge/PouchDB-compatible-E2041B?style=flat-square&logo=apachecouchdb&logoColor=white">
 </p>
@@ -142,7 +142,7 @@ instead? See **[doc/MIGRATING.md](doc/MIGRATING.md)**.
 ## Layout
 
 ```
-db/     the Rust server (axum + sled)
+db/     the Rust server (axum + SQLite)
 doc/    documentation — start with doc/USAGE.md
 test/   integration, load, ported PouchDB, and differential tests
 prod/   Docker deployment files

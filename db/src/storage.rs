@@ -1,14 +1,13 @@
-//! sled-backed storage: one KV entry per document holding its serialized
+//! SQLite-backed storage (`crate::kv`): one KV entry per document holding its serialized
 //! revision tree, a `(seq, doc_id)` log for `_changes` (one entry per doc,
 //! its latest write), `_local` docs, and the md5 -> sha256 index of
 //! attachments, whose bytes are files (`crate::blobs`).
 
 use crate::blobs::{BlobStore, SweepStats};
 use crate::changes::{ChangeEvent, ChangeFeed};
+use crate::kv::{Store, Tree};
 use crate::revtree::{RevId, RevNode, RevTree, REVS_LIMIT};
 use bincode::Options;
-use sled::transaction::{ConflictableTransactionError, TransactionError};
-use sled::Transactional;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::collections::HashMap;
@@ -17,8 +16,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
 use std::time::Duration;
 
-/// Reads can fail two genuinely different ways: sled itself erroring
-/// (disk I/O, etc. — already a `Result` from sled), or the bytes we get
+/// Reads can fail two genuinely different ways: the store itself erroring
+/// (disk I/O, etc.), or the bytes we get
 /// back not decoding into what we expect. The second case used to be a
 /// `.expect()` that panicked the request instead of failing gracefully
 /// — found in the project audit (`doc/AUDIT.md`). A panic here doesn't
@@ -28,7 +27,7 @@ use std::time::Duration;
 /// future) a storage-format change without a migration path.
 #[derive(Debug)]
 pub enum StorageError {
-    Sled(sled::Error),
+    Kv(crate::kv::Error),
     Corrupt(String),
     /// Attachment files (`crate::blobs`).
     Io(std::io::Error),
@@ -37,7 +36,7 @@ pub enum StorageError {
 impl fmt::Display for StorageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            StorageError::Sled(e) => write!(f, "storage error: {e}"),
+            StorageError::Kv(e) => write!(f, "storage error: {e}"),
             StorageError::Corrupt(msg) => write!(f, "corrupt stored data: {msg}"),
             StorageError::Io(e) => write!(f, "attachment file error: {e}"),
         }
@@ -52,9 +51,9 @@ impl From<std::io::Error> for StorageError {
     }
 }
 
-impl From<sled::Error> for StorageError {
-    fn from(e: sled::Error) -> Self {
-        StorageError::Sled(e)
+impl From<crate::kv::Error> for StorageError {
+    fn from(e: crate::kv::Error) -> Self {
+        StorageError::Kv(e)
     }
 }
 
@@ -76,7 +75,7 @@ fn bincode_options() -> impl bincode::Options {
 /// On-disk encoding for a `RevTree`. JSON-wrapping the tree directly
 /// (as an earlier version of this code did) repeats field names
 /// (`"parent"`, `"deleted"`, `"body"`) and the `HashMap` key for every
-/// single revision, which is pure overhead sled's per-value zstd
+/// single revision, which is pure overhead per-value
 /// compression can't fully reclaim (each value is compressed
 /// independently, so there's no cross-document dictionary to lean on —
 /// see `doc/BENCHMARKS.md`). `bincode` can't handle `serde_json::Value`
@@ -127,15 +126,34 @@ impl TryFrom<StoredTree> for RevTree {
     }
 }
 
+/// A stored document is a tag, then its bytes: 0 as they are, 1 lz4. Offlog's
+/// are end-to-end encrypted and don't shrink, so those stay as they are.
+pub(crate) fn encode_doc(bytes: &[u8]) -> Vec<u8> {
+    let packed = lz4_flex::compress_prepend_size(bytes);
+    let (tag, body) = if packed.len() < bytes.len() { (1, packed.as_slice()) } else { (0, bytes) };
+    let mut out = Vec::with_capacity(1 + body.len());
+    out.push(tag);
+    out.extend_from_slice(body);
+    out
+}
+
+fn decode_doc(stored: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+    match stored.split_first() {
+        Some((0, bytes)) => Ok(bytes.into()),
+        Some((1, packed)) => lz4_flex::decompress_size_prepended(packed).map(Into::into).map_err(|e| e.to_string()),
+        _ => Err("unknown document encoding".into()),
+    }
+}
+
 /// Most docs `Db::try_update_trees` writes in one transaction.
-const BATCH_CHUNK: usize = 128;
+const BATCH_CHUNK: usize = 1024;
 
 /// Keys of the per-database `meta` tree: live and deleted doc counts.
 const LIVE: &[u8] = b"doc_count";
 const DELETED: &[u8] = b"doc_del_count";
 
-fn read_count(value: Option<sled::IVec>) -> u64 {
-    value.and_then(|v| v.as_ref().try_into().ok()).map(u64::from_be_bytes).unwrap_or(0)
+fn read_count(value: Option<Vec<u8>>) -> u64 {
+    value.and_then(|v| v.as_slice().try_into().ok()).map(u64::from_be_bytes).unwrap_or(0)
 }
 
 /// A winners-index value: `[deleted flag][winning rev]`.
@@ -179,29 +197,22 @@ impl WriteLocks {
 pub struct Db {
     write_lock: Arc<Mutex<()>>,
     attachment_gate: Arc<RwLock<()>>,
-    /// The shared root, kept around for `generate_id()` — a lock-free,
-    /// mostly-in-memory monotonic counter (batches of ids are persisted
-    /// together, not one disk write per id) that replaced a hand-rolled
-    /// `update_and_fetch` counter tree. That counter tree cost one full
-    /// extra sled write per document write for no benefit over sled's
-    /// own primitive — removing it was one of two changes (the other
-    /// being zstd compression, see `main.rs`) that closed most of the
-    /// on-disk-size gap found in `doc/BENCHMARKS.md`.
-    base: sled::Db,
-    pub docs: sled::Tree,
-    pub local: sled::Tree,
-    pub seq_log: sled::Tree,
+    /// The shared root, kept around for `generate_id()` and transactions.
+    base: Store,
+    pub docs: Tree,
+    pub local: Tree,
+    pub seq_log: Tree,
     /// doc id → that doc's current seq, so a write can delete the doc's
     /// previous `seq_log` entry: one `_changes` entry per doc, not one per
     /// write (see `put_tree`).
-    seq_by_doc: sled::Tree,
+    seq_by_doc: Tree,
     /// doc id → `[deleted flag][winning rev]`, kept in each write's
     /// transaction, so `_all_docs` and `POST _all_docs` read it instead of
     /// parsing every revision tree.
-    pub(crate) winners: sled::Tree,
+    pub(crate) winners: Tree,
     /// Live and deleted doc counts (`GET /{db}`), kept in each write's
     /// transaction.
-    pub(crate) meta: sled::Tree,
+    pub(crate) meta: Tree,
     /// Attachment bytes as files, one per distinct content, named by its
     /// sha256 — content-addressed, so identical content is stored once
     /// however many revisions refer to it. Document bodies hold only a
@@ -211,16 +222,16 @@ pub struct Db {
     /// Where attachment bytes lived before v0.1.8 (`"sha256-<hex>"` →
     /// bytes). Emptied by `migrate_legacy_attachments`; read as a fallback
     /// until then.
-    pub legacy_attachments: sled::Tree,
+    pub legacy_attachments: Tree,
     /// md5 digest (`"md5-<base64>"`, what stubs expose) → content key
     /// (`"sha256-<hex>"`).
-    attachment_index: sled::Tree,
+    attachment_index: Tree,
 }
 
 impl Db {
     /// `att_root` is the folder holding every database's attachment folder
     /// (`<data>/att`).
-    pub fn open(base: &sled::Db, att_root: &Path, name: &str, locks: &WriteLocks) -> StorageResult<Self> {
+    pub fn open(base: &Store, att_root: &Path, name: &str, locks: &WriteLocks) -> StorageResult<Self> {
         let locks = locks.for_db(name);
         let db = Self {
             write_lock: locks.write,
@@ -236,10 +247,10 @@ impl Db {
             legacy_attachments: base.open_tree(format!("{name}::attachments"))?,
             attachment_index: base.open_tree(format!("{name}::attmd5"))?,
         };
-        if db.seq_by_doc.is_empty() && !db.seq_log.is_empty() {
+        if db.seq_by_doc.is_empty()? && !db.seq_log.is_empty()? {
             db.migrate_seq_index()?;
         }
-        if db.meta.is_empty() && !db.docs.is_empty() {
+        if db.meta.is_empty()? && !db.docs.is_empty()? {
             db.build_winners_index()?;
         }
         Ok(db)
@@ -249,23 +260,28 @@ impl Db {
     /// winners index and the counts from the trees.
     fn build_winners_index(&self) -> StorageResult<()> {
         let _guard = self.write_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !self.meta.is_empty() {
+        if !self.meta.is_empty()? {
             return Ok(()); // another request built it while we waited
         }
         let (mut live, mut deleted) = (0u64, 0u64);
-        let mut batch = sled::Batch::default();
+        let mut batch = Vec::new();
         for id in self.doc_ids()? {
             let Some(tree) = self.get_tree(&id)? else { continue };
             let Some(rev) = tree.winner() else { continue };
             let is_deleted = tree.nodes[rev].deleted;
             if is_deleted { deleted += 1 } else { live += 1 }
-            batch.insert(id.as_bytes(), encode_winner(rev, is_deleted));
+            batch.push((id, encode_winner(rev, is_deleted)));
         }
-        self.winners.apply_batch(batch)?;
+        self.base.write(|txn| {
+            let winners = txn.table(&self.winners)?;
+            for (id, value) in &batch {
+                winners.insert(id.as_bytes(), value.as_slice())?;
+            }
+            Ok(())
+        })?;
         // Counts last: their presence marks the index complete.
-        self.meta.insert(DELETED, &deleted.to_be_bytes())?;
-        self.meta.insert(LIVE, &live.to_be_bytes())?;
-        self.base.flush()?;
+        self.meta.insert(DELETED, deleted.to_be_bytes())?;
+        self.meta.insert(LIVE, live.to_be_bytes())?;
         Ok(())
     }
 
@@ -293,7 +309,7 @@ impl Db {
         skip: usize,
         limit: usize,
     ) -> StorageResult<(Vec<(String, String)>, u64)> {
-        type Entry = sled::Result<(sled::IVec, sled::IVec)>;
+        type Entry = crate::kv::Result<crate::kv::Pair>;
         let live = |entry: Entry| -> Option<StorageResult<(String, String)>> {
             match entry {
                 Err(e) => Some(Err(e.into())),
@@ -330,7 +346,7 @@ impl Db {
     /// newest entry, delete the rest, and build the doc → seq index.
     fn migrate_seq_index(&self) -> StorageResult<()> {
         let _guard = self.write_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !self.seq_by_doc.is_empty() {
+        if !self.seq_by_doc.is_empty()? {
             return Ok(()); // another request migrated while we waited
         }
         let mut newest: HashMap<String, u64> = HashMap::new();
@@ -340,17 +356,17 @@ impl Db {
                 stale.push(previous);
             }
         }
-        let mut batch = sled::Batch::default();
-        for seq in stale {
-            batch.remove(&seq.to_be_bytes());
-        }
-        self.seq_log.apply_batch(batch)?;
-        let mut index = sled::Batch::default();
-        for (doc_id, seq) in newest {
-            index.insert(doc_id.as_bytes(), &seq.to_be_bytes());
-        }
-        self.seq_by_doc.apply_batch(index)?;
-        self.base.flush()?;
+        self.base.write(|txn| {
+            let seq_log = txn.table(&self.seq_log)?;
+            for seq in &stale {
+                seq_log.remove(seq.to_be_bytes().as_slice())?;
+            }
+            let index = txn.table(&self.seq_by_doc)?;
+            for (doc_id, seq) in &newest {
+                index.insert(doc_id.as_bytes(), seq.to_be_bytes().as_slice())?;
+            }
+            Ok(())
+        })?;
         Ok(())
     }
 
@@ -375,7 +391,7 @@ impl Db {
             return Ok(Some(bytes));
         }
         // Not migrated yet (see `migrate_legacy_attachments`).
-        Ok(self.legacy_attachments.get(format!("sha256-{hex}"))?.map(|bytes| bytes.to_vec()))
+        Ok(self.legacy_attachments.get(format!("sha256-{hex}"))?)
     }
 
     pub fn has_attachment(&self, digest: &str) -> StorageResult<bool> {
@@ -392,7 +408,7 @@ impl Db {
             .strip_prefix("sha256-")
             .ok_or_else(|| StorageError::Corrupt(format!("attachment key is not sha256-<hex>: {key:?}")))?;
         self.blobs.put(hex, bytes)?;
-        let _ = self.attachment_index.compare_and_swap(md5, None as Option<&[u8]>, Some(key.as_bytes()))?;
+        self.attachment_index.insert_if_absent(md5, key.as_bytes())?;
         Ok(())
     }
 
@@ -433,18 +449,17 @@ impl Db {
                 self.attachment_index.remove(md5)?;
             }
         }
-        self.base.flush()?;
         Ok(stats)
     }
 
-    /// Moves attachment bytes written before v0.1.8 out of sled into files.
-    /// Resumable and safe to kill at any point: each sled copy is removed
+    /// Moves attachment bytes written before v0.1.8 out of the store into files.
+    /// Resumable and safe to kill at any point: each stored copy is removed
     /// only after its file is durable (`BlobStore::put` fsyncs the file and
     /// its folder before returning), and a file with its final name is
     /// always complete, so a rerun just skips what's done. `progress(done,
     /// total)` is called every `every` attachments. Returns how many moved.
     pub fn migrate_legacy_attachments(&self, every: usize, mut progress: impl FnMut(usize, usize)) -> StorageResult<usize> {
-        let total = self.legacy_attachments.len();
+        let total = self.legacy_attachments.len()?;
         let mut moved = 0;
         for entry in self.legacy_attachments.iter() {
             let (key, bytes) = entry?;
@@ -456,11 +471,9 @@ impl Db {
             self.legacy_attachments.remove(&key)?;
             moved += 1;
             if every > 0 && moved % every == 0 {
-                self.base.flush()?;
-                progress(moved, total);
+                        progress(moved, total);
             }
         }
-        self.base.flush()?;
         Ok(moved)
     }
 
@@ -477,7 +490,6 @@ impl Db {
     /// Every stored doc id (tombstones included), in byte order.
     pub fn doc_ids(&self) -> StorageResult<Vec<String>> {
         self.docs
-            .iter()
             .keys()
             .map(|key| Ok(String::from_utf8_lossy(&key?).into_owned()))
             .collect()
@@ -485,6 +497,7 @@ impl Db {
 
     pub fn get_tree(&self, doc_id: &str) -> StorageResult<Option<RevTree>> {
         let Some(bytes) = self.docs.get(doc_id)? else { return Ok(None) };
+        let bytes = decode_doc(&bytes).map_err(|e| StorageError::Corrupt(format!("{doc_id:?}: {e}")))?;
         let stored: StoredTree = bincode_options()
             .deserialize(&bytes)
             .map_err(|e| StorageError::Corrupt(format!("revtree for {doc_id:?}: {e}")))?;
@@ -537,10 +550,7 @@ impl Db {
     /// lock, and what succeeds is written in transactions of up to
     /// `BATCH_CHUNK` docs.
     ///
-    /// Not one transaction per doc: sled 0.34 pays ~0.5 ms per transaction
-    /// at the next flush, and a batch is flushed before it's acknowledged,
-    /// so per-doc transactions made a 2,000-doc batch take ~1.4 s (see
-    /// `doc/changelog.md`). Not one for the whole batch either: a
+    /// Not one transaction per doc: each costs a disk sync. Not one for the whole batch either: a
     /// transaction holds all its writes in memory until it commits. Each
     /// doc's tree and `_changes` entry are always in the same transaction.
     /// An id may appear more than once; later entries see earlier ones.
@@ -611,8 +621,8 @@ impl Db {
     /// can safely mean only "nothing yet." Found live-testing; see
     /// `doc/changelog.md`.
     ///
-    /// EXPECTED, DON'T "FIX": seqs (and `update_seq`) jump by roughly two
-    /// million after every restart. sled hands out ids from blocks it
+    /// EXPECTED, DON'T "FIX": seqs (and `update_seq`) jump by up to
+    /// 100,000 after every restart. The store hands out ids from blocks it
     /// reserves ahead on disk, and on reopen it skips past the whole last
     /// reserved block so an id is never reused after a crash. `since` is an
     /// opaque, increasing checkpoint; nothing depends on seqs being
@@ -642,43 +652,42 @@ impl Db {
                     .serialize(&stored)
                     .map_err(|e| StorageError::Corrupt(format!("failed to encode revtree for {doc_id:?}: {e}")))?;
                 let winner = tree.winner().map(|rev| encode_winner(rev, tree.nodes[rev].deleted));
-                Ok((*doc_id, bytes, *seq, winner))
+                Ok((*doc_id, encode_doc(&bytes), *seq, winner))
             })
             .collect::<StorageResult<Vec<_>>>()?;
-        (&self.docs, &self.seq_log, &self.seq_by_doc, &self.winners, &self.meta)
-            .transaction(|(docs, seq_log, seq_by_doc, winners, meta)| -> Result<(), ConflictableTransactionError<()>> {
-                let (mut live, mut deleted) = (read_count(meta.get(LIVE)?), read_count(meta.get(DELETED)?));
-                for (doc_id, bytes, seq, winner) in &encoded {
-                    docs.insert(doc_id.as_bytes(), bytes.as_slice())?;
-                    if let Some(previous) = seq_by_doc.insert(doc_id.as_bytes(), &seq.to_be_bytes())? {
-                        seq_log.remove(previous.as_ref())?;
-                    }
-                    seq_log.insert(&seq.to_be_bytes(), doc_id.as_bytes())?;
-                    let Some(winner) = winner else { continue };
-                    match winners.insert(doc_id.as_bytes(), winner.as_slice())?.map(|old| old.first() == Some(&1)) {
-                        Some(true) => deleted -= 1,
-                        Some(false) => live -= 1,
-                        None => {}
-                    }
-                    if winner[0] == 1 { deleted += 1 } else { live += 1 }
+        Ok(self.base.write(|txn| {
+            let (docs, seq_log) = (txn.table(&self.docs)?, txn.table(&self.seq_log)?);
+            let (seq_by_doc, winners, meta) = (txn.table(&self.seq_by_doc)?, txn.table(&self.winners)?, txn.table(&self.meta)?);
+            let count = |meta: &crate::kv::Table, key: &[u8]| -> crate::kv::Result<u64> { Ok(read_count(meta.get(key)?)) };
+            let (mut live, mut deleted) = (count(&meta, LIVE)?, count(&meta, DELETED)?);
+            for (doc_id, bytes, seq, winner) in &encoded {
+                let (id, seq) = (doc_id.as_bytes(), seq.to_be_bytes());
+                docs.insert(id, bytes.as_slice())?;
+                if let Some(previous) = seq_by_doc.get(id)? {
+                    seq_log.remove(&previous)?;
                 }
-                meta.insert(LIVE, &live.to_be_bytes())?;
-                meta.insert(DELETED, &deleted.to_be_bytes())?;
-                Ok(())
-            })
-            .map_err(|e| match e {
-                TransactionError::Storage(e) => StorageError::Sled(e),
-                TransactionError::Abort(()) => StorageError::Corrupt("batch write aborted".to_string()),
-            })
+                seq_by_doc.insert(id, seq.as_slice())?;
+                seq_log.insert(seq.as_slice(), id)?;
+                let Some(winner) = winner else { continue };
+                let old = winners.get(id)?;
+                winners.insert(id, winner.as_slice())?;
+                match old.map(|old| old.first() == Some(&1)) {
+                    Some(true) => deleted -= 1,
+                    Some(false) => live -= 1,
+                    None => {}
+                }
+                if winner[0] == 1 { deleted += 1 } else { live += 1 }
+            }
+            meta.insert(LIVE, live.to_be_bytes().as_slice())?;
+            meta.insert(DELETED, deleted.to_be_bytes().as_slice())?;
+            Ok(())
+        })?)
     }
 
-    /// Forces everything written so far to disk. Call before acknowledging
-    /// a write: sled otherwise flushes only every ~500 ms in the
-    /// background, and Offlog stops this process with TerminateProcess —
-    /// no shutdown hook runs — so an "ok" response could describe data that
-    /// was never persisted (see doc/changelog.md, v0.1.7).
+    /// Everything written so far is on disk when this returns. Call before
+    /// acknowledging a write. Nothing to do today: every store write is on
+    /// disk as it returns.
     pub async fn flush(&self) -> StorageResult<()> {
-        self.base.flush_async().await?;
         Ok(())
     }
 
@@ -698,7 +707,7 @@ impl Db {
             .map(|entry| {
                 let (seq_bytes, doc_id_bytes) = entry?;
                 let seq_array: [u8; 8] = seq_bytes
-                    .as_ref()
+                    .as_slice()
                     .try_into()
                     .map_err(|_| StorageError::Corrupt(format!("seq_log key is not 8 bytes: {seq_bytes:?}")))?;
                 let seq = u64::from_be_bytes(seq_array);
@@ -713,11 +722,11 @@ impl Db {
     /// last key rather than a separately maintained counter — one less
     /// piece of state that could drift out of sync with reality.
     pub fn current_seq(&self) -> StorageResult<u64> {
-        let Some(key) = self.seq_log.iter().keys().next_back().transpose()? else {
+        let Some(key) = self.seq_log.keys().next_back().transpose()? else {
             return Ok(0);
         };
         let array: [u8; 8] =
-            key.as_ref().try_into().map_err(|_| StorageError::Corrupt(format!("seq_log key is not 8 bytes: {key:?}")))?;
+            key.as_slice().try_into().map_err(|_| StorageError::Corrupt(format!("seq_log key is not 8 bytes: {key:?}")))?;
         Ok(u64::from_be_bytes(array))
     }
 }
@@ -740,44 +749,43 @@ impl Drop for TestDir {
     }
 }
 
-pub type SharedRoot = Arc<sled::Db>;
+pub type SharedRoot = Arc<Store>;
 
-/// Opens the sled store in `dir`, or says in one line why it can't be used
-/// — which `main` turns into exit code 3 ("the store can't be opened or is
-/// damaged"; Offlog then moves the folder aside and starts fresh).
-///
-/// Two failure modes beyond sled returning an error: sled can panic on
-/// damaged files, and — worse — when there is no snapshot to check
-/// against (a hard kill before sled's first snapshot, which is how Offlog
-/// stops NyxDB), it silently recovers a damaged `db` file as an *empty*
-/// store. v0.1.7 then served that empty store under a new server id and
-/// wrote over the damaged file. A store that existed before (its `conf`
-/// file is there) but opens with no database and no server id is
-/// therefore treated as damaged, before anything is written to it. A
-/// store that really was empty loses nothing by being reset.
-///
-/// Not detectable: damage that cuts the log short. sled recovers the
-/// writes before the damage, exactly as after a crash.
-pub fn open_store(config: sled::Config, dir: &Path) -> Result<sled::Db, String> {
-    let existed = dir.join("conf").is_file();
-    // sled may panic on damaged files: report it as one line, not a panic.
+/// Opens the store in `dir`, or says in one line why it can't be used —
+/// which `main` turns into exit code 3 ("the store can't be opened or is
+/// damaged"; Offlog then moves the folder aside and starts fresh). A sled
+/// store from v0.1.8 or earlier is imported first.
+pub fn open_store(dir: &Path, cache_bytes: usize) -> Result<Store, String> {
+    let (file, importing) = (dir.join("nyxdb.sqlite"), dir.join("importing.sqlite"));
+    let io = |e: std::io::Error| format!("can't use the data folder {dir:?}: {e}");
+    std::fs::create_dir_all(dir).map_err(io)?;
+    for leftover in ["", "-wal", "-shm"].map(|end| dir.join(format!("importing.sqlite{end}"))) {
+        if leftover.exists() {
+            std::fs::remove_file(&leftover).map_err(io)?;
+        }
+    }
+    if crate::import_sled::present(dir) {
+        if !file.exists() {
+            tracing::info!("upgrading the store in {dir:?} from sled to SQLite");
+            crate::import_sled::import(dir, &importing, cache_bytes)?;
+            std::fs::rename(&importing, &file).map_err(io)?;
+        }
+        if let Err(e) = crate::import_sled::set_aside(dir) {
+            tracing::warn!("the old sled store couldn't be moved to sled-backup (will retry at next start): {e}");
+        }
+    }
+    if std::fs::metadata(&file).is_ok_and(|m| m.len() == 0) {
+        return Err(format!("the store in {dir:?} is damaged: its file is empty"));
+    }
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
-    let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| config.open()));
+    let opened = std::panic::catch_unwind(|| Store::open(&file, cache_bytes));
     std::panic::set_hook(previous_hook);
-    let root = match opened {
-        Ok(Ok(root)) => root,
-        Ok(Err(e)) => return Err(format!("can't open the store in {dir:?}: {e}")),
-        Err(panic) => {
-            let why = panic.downcast_ref::<String>().cloned().or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()));
-            return Err(format!("the store in {dir:?} is damaged: {}", why.unwrap_or_else(|| "sled panicked while opening it".into())));
-        }
-    };
-    let empty = root.is_empty() && root.tree_names().iter().all(|name| name.as_ref() == b"__sled__default");
-    if existed && empty {
-        return Err(format!("the store in {dir:?} is damaged: it existed, but no data could be read from it"));
+    match opened {
+        Ok(Ok(store)) => Ok(store),
+        Ok(Err(e)) => Err(format!("can't open the store in {dir:?}: {e}")),
+        Err(_) => Err(format!("the store in {dir:?} is damaged")),
     }
-    Ok(root)
 }
 
 /// CouchDB's database-name rule: starts with a lowercase letter, then
@@ -795,9 +803,8 @@ pub fn valid_db_name(name: &str) -> bool {
 /// Whether `PUT /{name}` has created this database. `Db::open` creates
 /// whatever it opens, so every route except `PUT /{db}` must check this
 /// first.
-pub fn db_exists(base: &sled::Db, name: &str) -> bool {
-    let docs_tree = format!("{name}::docs");
-    base.tree_names().iter().any(|n| n == docs_tree.as_bytes())
+pub fn db_exists(base: &Store, name: &str) -> bool {
+    base.has_tree(&format!("{name}::docs"))
 }
 
 /// This server's identity for `GET /`'s `uuid`, generated on first start
@@ -805,24 +812,16 @@ pub fn db_exists(base: &sled::Db, name: &str) -> bool {
 /// replication id from it, so a uuid that changed on every start (as it
 /// did before v0.1.7) gave every client a new replication id after each
 /// restart: no checkpoint found, full re-sync from `since=0`.
-pub fn server_uuid(root: &sled::Db) -> StorageResult<String> {
-    const KEY: &[u8] = b"nyxdb::server_uuid";
-    if let Some(stored) = root.get(KEY)? {
-        return String::from_utf8(stored.to_vec()).map_err(|e| StorageError::Corrupt(format!("server uuid: {e}")));
+pub fn server_uuid(root: &Store) -> StorageResult<String> {
+    if let Some(stored) = root.get(SERVER_UUID)? {
+        return String::from_utf8(stored).map_err(|e| StorageError::Corrupt(format!("server uuid: {e}")));
     }
     let fresh = uuid::Uuid::new_v4().to_string();
-    // compare_and_swap so two starts racing on a fresh data dir agree.
-    match root.compare_and_swap(KEY, None as Option<&[u8]>, Some(fresh.as_bytes()))? {
-        Ok(()) => {
-            root.flush()?;
-            Ok(fresh)
-        }
-        Err(cas) => {
-            let current = cas.current.ok_or_else(|| StorageError::Corrupt("server uuid vanished".into()))?;
-            String::from_utf8(current.to_vec()).map_err(|e| StorageError::Corrupt(format!("server uuid: {e}")))
-        }
-    }
+    root.insert(SERVER_UUID, fresh.as_bytes())?;
+    Ok(fresh)
 }
+
+pub(crate) const SERVER_UUID: &[u8] = b"nyxdb::server_uuid";
 
 #[cfg(test)]
 mod tests {
@@ -839,12 +838,8 @@ mod tests {
     /// See `doc/changelog.md`.
     #[test]
     fn first_document_ever_written_is_visible_in_changes_since_zero() {
-        // `temporary(true)`: an ephemeral, self-cleaning sled instance —
-        // no real dependency on disk state, and avoids adding a dev-only
-        // crate like `tempfile` just for one test (see doc/MAINTENANCE.md
-        // on keeping the dependency list small).
         let att = crate::storage::TestDir::new();
-        let base = sled::Config::new().temporary(true).open().unwrap();
+        let base = Store::temporary();
         let db = Db::open(&base, &att.0, "testdb", &WriteLocks::default()).unwrap();
 
         db.update_tree("only-doc", &ChangeFeed::default(), |tree| {
@@ -881,7 +876,7 @@ mod tests {
     #[test]
     fn long_history_stays_bounded() {
         let att = crate::storage::TestDir::new();
-        let base = sled::Config::new().temporary(true).open().unwrap();
+        let base = Store::temporary();
         let db = Db::open(&base, &att.0, "testdb", &WriteLocks::default()).unwrap();
         let body = serde_json::json!({ "payload": "x".repeat(2048) });
 
@@ -902,7 +897,7 @@ mod tests {
         );
         let tree = db.get_tree("doc").unwrap().unwrap();
         assert!(tree.nodes.len() <= 1000, "kept {} revisions, revs_limit is 1000", tree.nodes.len());
-        assert_eq!(db.seq_log.len(), 1, "one doc must have exactly one _changes entry");
+        assert_eq!(db.seq_log.len().unwrap(), 1, "one doc must have exactly one _changes entry");
         assert_eq!(db.changes_since(0).unwrap().len(), 1);
     }
 
@@ -912,7 +907,7 @@ mod tests {
     #[test]
     fn opening_a_pre_index_database_migrates_its_seq_log() {
         let att = crate::storage::TestDir::new();
-        let base = sled::Config::new().temporary(true).open().unwrap();
+        let base = Store::temporary();
         let locks = WriteLocks::default();
         {
             let db = Db::open(&base, &att.0, "legacy", &locks).unwrap();
@@ -926,20 +921,20 @@ mod tests {
         assert_eq!(entries, vec![(4, "a".to_string()), (5, "b".to_string()), (6, "c".to_string())]);
 
         edit(&db, "a", 10, &serde_json::json!({}));
-        assert_eq!(db.seq_log.len(), 3, "a later write must replace a's entry, not add one");
+        assert_eq!(db.seq_log.len().unwrap(), 3, "a later write must replace a's entry, not add one");
     }
 
     #[test]
     fn server_uuid_survives_a_restart() {
         let dir = std::env::temp_dir().join(format!("nyxdb-uuid-test-{}", uuid::Uuid::new_v4()));
         let first = {
-            let root = sled::open(&dir).unwrap();
+            let root = open_store(&dir, 1 << 20).unwrap();
             let uuid = server_uuid(&root).unwrap();
             assert_eq!(server_uuid(&root).unwrap(), uuid, "stable within one run");
             uuid
         };
         let second = {
-            let root = sled::open(&dir).unwrap();
+            let root = open_store(&dir, 1 << 20).unwrap();
             server_uuid(&root).unwrap()
         };
         let _ = std::fs::remove_dir_all(&dir);
@@ -952,7 +947,7 @@ mod tests {
     #[test]
     fn compaction_collects_only_unreferenced_attachments() {
         let att = crate::storage::TestDir::new();
-        let base = sled::Config::new().temporary(true).open().unwrap();
+        let base = Store::temporary();
         let db = Db::open(&base, &att.0, "gc", &WriteLocks::default()).unwrap();
         let feed = ChangeFeed::default();
         let stub = |data: &[u8]| {
@@ -987,7 +982,7 @@ mod tests {
     #[test]
     fn a_sweep_never_removes_an_attachment_being_uploaded() {
         let att = crate::storage::TestDir::new();
-        let base = sled::Config::new().temporary(true).open().unwrap();
+        let base = Store::temporary();
         let db = Db::open(&base, &att.0, "race", &WriteLocks::default()).unwrap();
         let feed = ChangeFeed::default();
 
@@ -1021,7 +1016,7 @@ mod tests {
     #[test]
     fn an_interrupted_attachment_migration_resumes_without_loss() {
         let att = crate::storage::TestDir::new();
-        let base = sled::Config::new().temporary(true).open().unwrap();
+        let base = Store::temporary();
         let db = Db::open(&base, &att.0, "old", &WriteLocks::default()).unwrap();
         let mut digests = Vec::new();
         for i in 0..50u32 {
@@ -1051,14 +1046,14 @@ mod tests {
             })
         }));
         assert!(interrupted.is_err());
-        assert_eq!(db.legacy_attachments.len(), 30, "the first 20 moved before the kill");
+        assert_eq!(db.legacy_attachments.len().unwrap(), 30, "the first 20 moved before the kill");
         for (md5, bytes) in &digests {
             assert_eq!(db.get_attachment(md5).unwrap().as_ref(), Some(bytes), "readable mid-migration");
         }
 
         let moved = db.migrate_legacy_attachments(10, |_, _| {}).unwrap();
         assert_eq!(moved, 30);
-        assert_eq!(db.legacy_attachments.len(), 0);
+        assert_eq!(db.legacy_attachments.len().unwrap(), 0);
         for (md5, bytes) in &digests {
             assert_eq!(db.get_attachment(md5).unwrap().as_ref(), Some(bytes), "lost {md5}");
         }
@@ -1103,7 +1098,7 @@ mod tests {
     #[test]
     fn counts_and_winners_follow_every_kind_of_write() {
         let att = crate::storage::TestDir::new();
-        let base = sled::Config::new().temporary(true).open().unwrap();
+        let base = Store::temporary();
         let locks = WriteLocks::default();
         let db = Db::open(&base, &att.0, "counts", &locks).unwrap();
         let feed = ChangeFeed::default();
@@ -1156,7 +1151,7 @@ mod tests {
     #[test]
     fn a_batch_behaves_like_sequential_writes() {
         let att = crate::storage::TestDir::new();
-        let base = sled::Config::new().temporary(true).open().unwrap();
+        let base = Store::temporary();
         let db = Db::open(&base, &att.0, "batch", &WriteLocks::default()).unwrap();
         let feed = ChangeFeed::default();
         let ids = ["a", "b", "a", "c"];
@@ -1187,7 +1182,7 @@ mod tests {
     #[test]
     fn a_batch_spanning_chunks_keeps_every_write() {
         let att = crate::storage::TestDir::new();
-        let base = sled::Config::new().temporary(true).open().unwrap();
+        let base = Store::temporary();
         let db = Db::open(&base, &att.0, "chunks", &WriteLocks::default()).unwrap();
         let feed = ChangeFeed::default();
         let docs = BATCH_CHUNK + 22;

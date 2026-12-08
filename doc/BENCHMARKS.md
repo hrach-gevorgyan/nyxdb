@@ -1,5 +1,35 @@
 # Benchmarks
 
+## Choosing the store: sled, SQLite, redb (2026-12-08)
+
+`test/benchmark/compare.js`, same machine as below, 5,000 docs, **median of
+9 runs**, the same server on three engines. sled is v0.1.8. CouchDB 3.5.2
+is the 2026-10-11 run below, not re-run.
+
+| | CouchDB | sled | **SQLite** | redb 5 |
+|---|---|---|---|---|
+| Bulk write, one `_bulk_docs` (docs/s) | 3,498 | 21,198 | 58,124 | 82,844 |
+| Single-doc `PUT`, sequential (ms/write) | 7.91 | 1.18 | 0.97 | 1.49 |
+| Concurrent `PUT`, 8 clients (writes/s) | 535 | 1,017 | 1,337 | 1,010 |
+| Single-doc `GET`, sequential (ms/read) | 3.14 | 0.12 | 0.14 | 0.11 |
+| Full `_changes`, 5,700 docs (ms) | 961 | 28.1 | 38.8 | 28.3 |
+| `_bulk_get` of 1,000 docs (ms) | 161 | 11.9 | 14.7 | 12.8 |
+| PouchDB pull of the whole db (s) | 2.61 | 0.43 | 0.45 | 0.44 |
+| Attachment upload, 20 × 512 KB (MB/s) | 16.0 | 91.8 | 87.0 | 80.4 |
+| Idle memory (MB) | 144 | 28.3 | 8.25 | 7.61 |
+| Memory after the workload (MB) | 150 | 46.4 | 16.4 | 15.8 |
+| Disk after the workload (MB) | 13.0 | 13.0 | 19.6* | 13.0 |
+| Startup to first response (ms) | — | 66 | 65 | 69 |
+| Binary (MB) | ~229 install | 6.06 | 7.67 | 7.23 |
+
+* Taken one second after the work: up to 8 MB is the write-ahead log,
+folded in after three quiet seconds.
+
+SQLite was chosen: fastest at the single writes a syncing app mostly makes,
+and by far the longest proven. The published redb-vs-SQLite tables run
+SQLite without WAL and with its default cache; with both set, as here, the
+order for writes reverses.
+
 ## v0.1.7 vs v0.1.6 vs CouchDB 3.5.2 (2026-10-11)
 
 Same machine (i7-13650HX, Windows 11, NVMe), release builds, CouchDB

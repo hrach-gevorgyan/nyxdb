@@ -2,7 +2,7 @@
 //!
 //! - once at startup, deleting attachment temp files left by a process
 //!   killed mid-write, and moving attachment bytes written before v0.1.8
-//!   out of sled into files (`Db::migrate_legacy_attachments`);
+//!   out of the store into files (`Db::migrate_legacy_attachments`);
 //! - shortly after that, and then about once a day when the server is
 //!   idle, sweeping every database's unreferenced attachment files
 //!   (`Db::compact_attachments`, also run by `POST /{db}/_compact`).
@@ -13,6 +13,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// How long without a request before the store is tidied, and how often
+/// that is looked at.
+const IDLE_BEFORE_TIDY: Duration = Duration::from_secs(3);
 /// How long after startup the first sweep runs.
 const FIRST_SWEEP_DELAY: Duration = Duration::from_secs(60);
 /// How often sweeps run after that.
@@ -41,10 +44,10 @@ fn now_millis() -> u64 {
 }
 
 /// Every database `PUT /{db}` has created.
-fn database_names(root: &sled::Db) -> Vec<String> {
+fn database_names(root: &crate::kv::Store) -> Vec<String> {
     root.tree_names()
         .iter()
-        .filter_map(|name| std::str::from_utf8(name).ok()?.strip_suffix("::docs").map(str::to_string))
+        .filter_map(|name| name.strip_suffix("::docs").map(str::to_string))
         .collect()
 }
 
@@ -55,7 +58,7 @@ fn open(state: &AppState, name: &str) -> Option<Db> {
 }
 
 /// Moves pre-v0.1.8 attachments of every database into files. Reads fall
-/// back to the sled copy until each one has moved, so serving doesn't wait.
+/// back to the stored copy until each one has moved, so serving doesn't wait.
 fn migrate_all(state: &AppState) {
     let mut moved = 0;
     for name in database_names(&state.root) {
@@ -65,11 +68,11 @@ fn migrate_all(state: &AppState) {
             Ok(n) => tracing::info!("removed {n} unfinished attachment file(s) of {name} left by an earlier run"),
             Err(e) => tracing::error!("cleaning up unfinished attachment files of {name}: {e}"),
         }
-        let total = db.legacy_attachments.len();
+        let total = db.legacy_attachments.len().unwrap_or(0);
         if total == 0 {
             continue;
         }
-        tracing::info!("moving {total} attachments of {name} from sled to files");
+        tracing::info!("moving {total} attachments of {name} from the store to files");
         match db.migrate_legacy_attachments(PROGRESS_EVERY, |done, total| {
             tracing::info!("migrated {done}/{total} attachments of {name}");
         }) {
@@ -94,8 +97,21 @@ pub fn sweep_all(state: &AppState) {
     }
 }
 
-/// Starts the background upkeep: the migration, then sweeps.
+/// Starts the background upkeep: tidying, the migration, then sweeps.
 pub fn spawn(state: AppState, activity: Arc<Activity>) {
+    let (root, quiet) = (state.root.clone(), activity.clone());
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(IDLE_BEFORE_TIDY).await;
+            if quiet.idle_for() < IDLE_BEFORE_TIDY {
+                continue;
+            }
+            let root = root.clone();
+            if let Ok(Err(e)) = tokio::task::spawn_blocking(move || root.tidy()).await {
+                tracing::warn!("tidying the store failed: {e}");
+            }
+        }
+    });
     tokio::spawn(async move {
         let migrate_state = state.clone();
         let _ = tokio::task::spawn_blocking(move || migrate_all(&migrate_state)).await;

@@ -5,6 +5,35 @@
 > `COUCHDB_CLONE_*` env var prefix (now `NYXDB_*`) — left as an honest
 > historical record rather than rewritten.
 
+## Unreleased
+
+**The store is SQLite instead of sled.** sled's last finished release is
+from 2021 and calls itself beta; SQLite is among the most tested software
+there is. Measured with `test/benchmark/compare.js`
+([BENCHMARKS.md](BENCHMARKS.md)): a third of the memory, 2.7× the bulk
+write speed, ~20% faster single writes; reads are 10–40% slower, well
+under a millisecond each. redb was built and measured too: faster in bulk,
+slower at single writes, and much younger.
+
+- One file, `<data>/nyxdb.sqlite`, in WAL mode with `synchronous=FULL`:
+  a write is on disk when the call returns. The log, up to 8 MB after a
+  busy spell, is folded in after 3 quiet seconds.
+- `db/src/kv.rs` is the only file that knows SQLite: named trees of bytes,
+  a table each. Documents are lz4-packed when that makes them smaller
+  (Offlog's are end-to-end encrypted, and don't shrink).
+- **Upgrading copies the sled store on the first start**
+  (`import_sled.rs`): into a new file, read back and compared entry by
+  entry, then renamed into place; the old store moves to
+  `<data>/sled-backup`. Killed at any point, the next start begins again
+  from the untouched sled store. The server id and sequence numbers carry
+  over, so clients keep their checkpoints. If the copy fails, NyxDB exits 3
+  as for a damaged store.
+- `NYXDB_COMPRESSION_LEVEL` is still accepted and checked but does nothing.
+
+Tests: `test/sled_upgrade` (v0.1.8 writes the data; this build is killed
+again and again mid-copy; nothing may differ), `test/startup` damages the
+new file.
+
 ## v0.1.8
 
 Fixes for long-run problems found by auditing v0.1.7 inside Offlog, each

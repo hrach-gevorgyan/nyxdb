@@ -28,6 +28,7 @@ const SUITES = [
   "test/att_memory/run.js",
   "test/att_disk/run.js",
   "test/migration/run.js",
+  "test/sled_upgrade/run.js",
   "test/blocking/run.js",
   "test/durability/run.js",
   "test/ops/run.js",
@@ -132,7 +133,8 @@ async function suites(server) {
     TEST_PASSWORD: "runall-pass",
   };
   const passes = [
-    ["", selected(SUITES), {}],
+    ["", selected(SUITES).filter((s) => !s.includes("sled_upgrade")), {}],
+    ["[from v0.1.8] ", selected(SUITES).filter((s) => s.includes("sled_upgrade")), { NYXDB_OLD_BIN: selected(SUITES).some((s) => s.includes("sled_upgrade")) ? oldBinary("v0.1.8") : "" }],
     ["[pouchdb 9] ", selected(POUCHDB_SUITES), { POUCHDB: "9" }],
   ];
   // Offlog's users run v0.1.5: upgrade from it too.

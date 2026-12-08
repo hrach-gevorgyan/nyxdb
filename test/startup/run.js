@@ -123,6 +123,9 @@ async function main() {
       child.kill("SIGKILL");
       await new Promise((r) => child.once("exit", r));
     }
+    // A start folds the write-ahead log into the file, so the damage below
+    // can't be repaired from it.
+    await run({ NYXDB_DATA: storeDir, NYXDB_ADDR: addr }, { untilListening: true });
     // Kinds of damage v0.1.7 accepted silently, starting an empty store
     // (and overwriting the damaged file) instead of failing.
     const damages = {
@@ -138,24 +141,21 @@ async function main() {
     for (const [kind, damage] of Object.entries(damages)) {
       const copy = path.join(tmp, `damaged-${kind.replace(/\W+/g, "-")}`);
       fs.cpSync(storeDir, copy, { recursive: true });
-      damage(path.join(copy, "db"));
-      // As after a hard kill before sled wrote its first snapshot (how
-      // Offlog stops NyxDB): with no snapshot to check against, v0.1.7
-      // accepted any damage silently.
-      for (const f of fs.readdirSync(copy)) if (f.startsWith("snap.")) fs.rmSync(path.join(copy, f));
+      damage(path.join(copy, "nyxdb.sqlite"));
+      for (const end of ["-wal", "-shm"]) fs.rmSync(path.join(copy, `nyxdb.sqlite${end}`), { force: true });
       const damaged = await run({ NYXDB_DATA: copy, NYXDB_ADDR: addr });
       check(
-        `a store whose db file is ${kind} exits 3 with one stderr line, instead of starting empty`,
+        `a store whose file is ${kind} exits 3 with one stderr line, instead of starting empty`,
         damaged.code === 3 && oneLine(damaged.stderr) && /damaged|can't open/.test(damaged.stderr) && !damaged.listened && !panicked(damaged.output),
         `exit ${damaged.code}, listened ${damaged.listened}; stderr ${JSON.stringify(damaged.stderr.trim().slice(-300))}`
       );
     }
     const badConf = path.join(tmp, "conf-store");
-    fs.cpSync(storeDir, badConf, { recursive: true });
+    fs.mkdirSync(badConf);
     fs.writeFileSync(path.join(badConf, "conf"), crypto.randomBytes(64));
     const confDamaged = await run({ NYXDB_DATA: badConf, NYXDB_ADDR: addr });
     check(
-      "a damaged store config exits 3 with one stderr line, no panic",
+      "a damaged sled store from before the upgrade exits 3 with one stderr line, no panic",
       confDamaged.code === 3 && oneLine(confDamaged.stderr) && !panicked(confDamaged.output),
       `exit ${confDamaged.code}; stderr ${JSON.stringify(confDamaged.stderr.trim().slice(-300))}`
     );

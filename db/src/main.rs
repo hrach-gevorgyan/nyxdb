@@ -74,41 +74,24 @@ async fn main() {
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
     let data_dir = std::env::var("NYXDB_DATA").unwrap_or_else(|_| "./data".into());
-    // zstd compression is off by default in sled; JSON document bodies
-    // compress well, and enabling it was one of two changes (the other
-    // being storage.rs's use of generate_id() instead of a hand-rolled
-    // counter write) that closed most of the on-disk-size gap found in
-    // doc/BENCHMARKS.md. Level defaults to sled's own default (5);
-    // override via NYXDB_COMPRESSION_LEVEL (1-22, lower = faster
-    // but less compression) — exposed as an env var specifically to A/B
-    // this trade-off without rebuilding, per doc/BENCHMARKS.md's
-    // speed-vs-size experiment.
-    let mut config = sled::Config::new().path(&data_dir).use_compression(true);
+    // Accepted from older setups, no longer used: documents are lz4 (storage.rs).
     if let Ok(level) = std::env::var("NYXDB_COMPRESSION_LEVEL") {
-        match level.parse::<i32>() {
-            Ok(level) if (1..=22).contains(&level) => config = config.compression_factor(level),
-            _ => fail(EXIT_CONFIG, &format!("NYXDB_COMPRESSION_LEVEL must be an integer from 1 to 22, got {level:?}")),
+        if !level.parse::<i32>().is_ok_and(|level| (1..=22).contains(&level)) {
+            fail(EXIT_CONFIG, &format!("NYXDB_COMPRESSION_LEVEL must be an integer from 1 to 22, got {level:?}"));
         }
     }
-    // sled's page cache defaults to 1 GB, so memory grew with the data the
-    // server touched (measured with 100 MB of small docs: ~195 MB resident
-    // after writing, ~163 MB after reading it back). sled's accounting
-    // undercounts real memory by roughly 2x, so 32 MB of cache keeps the
-    // same workload around ~105 MB (see test/memory). NYXDB_CACHE_MB to
-    // tune. Attachment bytes are files and never enter this cache.
-    let cache_mb: u64 = match std::env::var("NYXDB_CACHE_MB") {
+    // The page cache. Attachment bytes are files and never enter it.
+    let cache_mb: usize = match std::env::var("NYXDB_CACHE_MB") {
         Err(_) => 32,
         Ok(v) => match v.parse() {
             Ok(mb) if mb > 0 => mb,
             _ => fail(EXIT_CONFIG, &format!("NYXDB_CACHE_MB must be a positive number of megabytes, got {v:?}")),
         },
     };
-    config = config.cache_capacity(cache_mb * 1024 * 1024);
-    let root = match nyxdb::storage::open_store(config, Path::new(&data_dir)) {
+    let root = match nyxdb::storage::open_store(Path::new(&data_dir), cache_mb * 1024 * 1024) {
         Ok(root) => Arc::new(root),
         Err(why) => fail(EXIT_DATA, &why),
     };
-    let flush_root = root.clone();
     let server_uuid = nyxdb::storage::server_uuid(&root)
         .unwrap_or_else(|e| fail(EXIT_DATA, &format!("can't read or create the server id in {data_dir:?}: {e}")));
 
@@ -214,15 +197,9 @@ async fn main() {
         let _ = stop_rx.await;
     }));
     shutdown_signal().await;
-    tracing::info!("shutdown requested: flushing to disk");
-    if let Err(e) = flush_root.flush_async().await {
-        tracing::error!("flush on shutdown failed: {e}");
-    }
+    tracing::info!("shutdown requested");
     let _ = stop_tx.send(());
     let _ = tokio::time::timeout(std::time::Duration::from_secs(3), server).await;
-    if let Err(e) = flush_root.flush_async().await {
-        tracing::error!("final flush failed: {e}");
-    }
     tracing::info!("stopped");
 }
 

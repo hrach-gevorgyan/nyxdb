@@ -1,6 +1,6 @@
 //! Attachment bytes as plain files: one file per distinct content, named
 //! by its sha256 in hex, in one folder per database
-//! (`<data>/att/<db>/<sha256>`). sled keeps only the md5 → sha256 index.
+//! (`<data>/att/<db>/<sha256>`). The store keeps only the md5 → sha256 index.
 //!
 //! Before v0.1.8 the bytes lived in sled, which (a) used ~2.6× their size
 //! on disk and never gave it back, (b) kept them in memory: its cache cap

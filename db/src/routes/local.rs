@@ -33,7 +33,7 @@ pub(super) fn local_rev_number(stored: Option<&[u8]>) -> u64 {
 /// replicated and never in `_changes`. Like CouchDB, each write gets the
 /// next `0-N` revision — it used to be `0-1` forever — and the client's
 /// own `_id`/`_rev` aren't stored as fields. The increment is one atomic
-/// sled update, so concurrent checkpoint writes can't hand out the same
+/// store update, so concurrent checkpoint writes can't hand out the same
 /// number. No optimistic concurrency, same as documents.
 pub(super) async fn put_local(
     State(state): State<AppState>,
@@ -46,7 +46,7 @@ pub(super) async fn put_local(
         obj.remove("_rev");
     }
     let stored = blocking(|| {
-        db.local.update_and_fetch(&id, |old| {
+        db.local.update(&id, |old| {
             let mut next = body.clone();
             next["_rev"] = json!(format!("0-{}", local_rev_number(old) + 1));
             serde_json::to_vec(&next).ok()
@@ -64,7 +64,7 @@ pub(super) async fn delete_local(
 ) -> Result<Json<Value>, ApiError> {
     let db = state.db(&db_name)?;
     let removed = blocking(|| db.local.remove(&id)).map_err(|_| internal_error())?;
-    if removed.is_none() {
+    if !removed {
         return Err(not_found());
     }
     db.flush().await.map_err(|_| internal_error())?;

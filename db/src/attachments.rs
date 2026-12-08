@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn legacy_sha256_stubs_still_resolve_and_are_shown_as_md5() {
         let att = crate::storage::TestDir::new();
-        let base = sled::Config::new().temporary(true).open().unwrap();
+        let base = crate::kv::Store::temporary();
         let db = Db::open(&base, &att.0, "legacy", &WriteLocks::default()).unwrap();
         let bytes = b"written by v0.1.6";
         let legacy = content_key(bytes);

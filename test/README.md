@@ -19,6 +19,9 @@
 - `migration/` — the real v0.1.7 binary (`NYXDB_OLD_BIN`; `run_all.js`
   builds it from the tag) writes attachments; this build is killed twice
   mid-migration; nothing is lost.
+- `sled_upgrade/` — own server: v0.1.8 (`NYXDB_OLD_BIN`) writes a sled
+  store; this build is killed over and over while copying it to SQLite;
+  everything a client can see is the same afterwards.
 - `memory/` — memory stays bounded while ~100 MB of small docs are
   written and read back. Spawns its own server.
 - `blocking/` — `GET /` stays fast while many full `_changes` scans run.

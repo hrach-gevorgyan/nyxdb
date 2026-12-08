@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn changes_reports_an_unreadable_doc_instead_of_dropping_it() {
         let att = crate::storage::TestDir::new();
-        let base = sled::Config::new().temporary(true).open().unwrap();
+        let base = crate::kv::Store::temporary();
         let db = Db::open(&base, &att.0, "bad", &WriteLocks::default()).unwrap();
         let feed = ChangeFeed::default();
         for id in ["a", "b"] {
@@ -286,7 +286,7 @@ mod tests {
     #[tokio::test]
     async fn longpoll_sees_a_write_landing_right_after_its_storage_check() {
         let att = crate::storage::TestDir::new();
-        let base = sled::Config::new().temporary(true).open().unwrap();
+        let base = crate::kv::Store::temporary();
         let db = Db::open(&base, &att.0, "lp", &WriteLocks::default()).unwrap();
         let feed = ChangeFeed::default();
         let started = std::time::Instant::now();

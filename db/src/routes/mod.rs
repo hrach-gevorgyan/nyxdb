@@ -34,7 +34,7 @@ use changes_feed::*;
 
 #[derive(Clone)]
 pub struct AppState {
-    pub root: Arc<sled::Db>,
+    pub root: Arc<crate::kv::Store>,
     pub feeds: ChangeFeedRegistry,
     pub creds: Arc<crate::auth::Credentials>,
     /// Generated once at startup, stable for the process lifetime — real
@@ -163,7 +163,7 @@ async fn server_info(State(state): State<AppState>) -> Json<Value> {
     }))
 }
 
-/// Runs storage work without stalling the async workers. sled calls block
+/// Runs storage work without stalling the async workers. Store calls block
 /// the thread they run on; done directly in a handler they occupied one of
 /// tokio's few async worker threads (one per CPU), so a handful of slow
 /// requests — full `_changes` scans of a big db — left nothing to answer
