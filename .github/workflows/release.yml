@@ -16,11 +16,17 @@ on:
 permissions:
   contents: write
 
+# Pushing master and a tag together starts this twice; run one at a time,
+# so the second finds the release already made instead of racing to make it.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: master
 

@@ -5,10 +5,8 @@ on:
     branches: [master, main]
   pull_request:
 
-# Least-privilege default: this workflow only checks out code and runs
-# tests, never writes to the repo, comments on PRs, or publishes
-# packages. Without this, GITHUB_TOKEN defaults to broad read/write
-# permissions for every job (flagged by CodeQL).
+# Least privilege: this workflow only reads the code and runs checks; it
+# never writes to the repo, comments on PRs, or publishes anything.
 permissions:
   contents: read
 
@@ -16,9 +14,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          # Tags: the upgrade test builds the previous release (v0.1.7).
+          # Tags: the upgrade tests build earlier releases (v0.1.5, v0.1.7,
+          # v0.1.8) from their tags.
           fetch-depth: 0
 
       - name: Install Rust
@@ -27,28 +26,48 @@ jobs:
           components: clippy
 
       - name: Cache cargo registry and build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          # A new Cargo.lock still starts from the last build, including the
+          # earlier releases built under target/compat for the upgrade tests.
+          restore-keys: ${{ runner.os }}-cargo-
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 24
 
       - name: Install the PouchDB clients (8.x and 9.x)
         run: npm install --prefix test/integration
 
       # Release build (zero warnings), clippy, unit tests, every suite
-      # against a scratch server, then the PouchDB-driven suites on 9.x.
-      # The same command runs it locally; see test/README.md.
+      # against a scratch server, the PouchDB-driven suites again on 9.x,
+      # and the upgrade tests from earlier releases. The same command runs
+      # it locally; see test/README.md.
       - name: Full regression
         run: node test/run_all.js
 
     # Differential and benchmark tests need a real CouchDB instance and
     # aren't run in CI — they're for local verification against a real
     # server (see test/README.md), not regression-gating every push.
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      # Known advisories that reach NyxDB only through sled (kept for the
+      # one-time import of old stores) are listed, with reasons, in
+      # .cargo/audit.toml. Anything else fails the build, warnings included.
+      - name: cargo audit
+        run: cargo audit --deny warnings
