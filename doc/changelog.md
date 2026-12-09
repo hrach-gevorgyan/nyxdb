@@ -5,7 +5,7 @@
 > `COUCHDB_CLONE_*` env var prefix (now `NYXDB_*`) — left as an honest
 > historical record rather than rewritten.
 
-## Unreleased
+## v0.2.0
 
 **The store is SQLite instead of sled.** sled's last finished release is
 from 2021 and calls itself beta; SQLite is among the most tested software

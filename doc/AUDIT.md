@@ -54,8 +54,8 @@ Phase 4.
   combining credentials with wildcard `Any`), still no wildcard origin.
 - Malformed `Authorization` headers and non-object entries in
   `_bulk_docs` are handled gracefully (no panic).
-- `Db::open` runs on every request but sled caches trees internally —
-  not a performance problem.
+- `Db::open` runs on every request; it opens cached handles, not files
+  (sled at the time, SQLite since v0.2.0) — not a performance problem.
 - Conflict/winner-picking logic verified against real CouchDB
   (differential test) and PouchDB's own test suite (ported tests).
 
