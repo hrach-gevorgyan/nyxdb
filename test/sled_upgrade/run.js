@@ -86,10 +86,20 @@ async function main() {
     await call(now, "PUT", "/up/new", { n: 1 });
     const later = await call(now, "GET", `/up/_changes?since=${before.lastSeq}`);
     check("a client resuming from its old checkpoint gets exactly the new write", later.results.length === 1 && later.results[0].id === "new", JSON.stringify(later).slice(0, 200));
+    const withNew = await snapshot(now);
     await now.stop({ keepData: true });
-    const again = await spawnServer({ port: PORT, dataDir: dir });
-    check("it doesn't import twice", (await call(again, "GET", "/up/new")).n === 1);
-    await again.stop({ keepData: true });
+
+    // Restarts after the upgrade: no second import, nothing lost or changed,
+    // and the sled backup left alone.
+    const listing = (d) => fs.readdirSync(d).sort().map((f) => `${f}:${fs.statSync(path.join(d, f)).size}`).join(",");
+    const backupBefore = listing(path.join(dir, "sled-backup"));
+    for (const n of [1, 2]) {
+      const again = await spawnServer({ port: PORT, dataDir: dir });
+      const same = await snapshot(again);
+      await again.stop({ keepData: true });
+      check(`restart ${n} after the upgrade: everything is as it was, the new write included`, JSON.stringify(same) === JSON.stringify(withNew));
+    }
+    check("the sled backup is left untouched by later starts", listing(path.join(dir, "sled-backup")) === backupBefore);
     removeDir(dir);
   } finally {
     await old.stop({ keepData: true });

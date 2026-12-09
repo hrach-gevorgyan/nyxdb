@@ -427,3 +427,103 @@ impl DoubleEndedIterator for Iter {
         self.step(true)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(n: u32) -> [u8; 4] {
+        n.to_be_bytes()
+    }
+
+    fn keys_of(iter: impl Iterator<Item = Result<Pair>>) -> Vec<u32> {
+        iter.map(|entry| u32::from_be_bytes(entry.unwrap().0.try_into().unwrap())).collect()
+    }
+
+    /// Iterators read a page (1,024 rows) at a time: ranges, both
+    /// directions and bounds must stay right across page boundaries.
+    #[test]
+    fn ranges_cross_pages_in_both_directions() {
+        let store = Store::temporary();
+        let tree = store.open_tree("t").unwrap();
+        store
+            .write(|txn| {
+                let table = txn.table(&tree)?;
+                for n in 0..3000 {
+                    table.insert(&key(n), b"v")?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(tree.len().unwrap(), 3000);
+        assert_eq!(keys_of(tree.iter()), (0..3000).collect::<Vec<_>>());
+        assert_eq!(keys_of(tree.iter().rev()), (0..3000).rev().collect::<Vec<_>>());
+        assert_eq!(keys_of(tree.range(key(1000)..key(2100))), (1000..2100).collect::<Vec<_>>());
+        assert_eq!(keys_of(tree.range(key(1000)..=key(2100)).rev()), (1000..=2100).rev().collect::<Vec<_>>());
+        assert_eq!(keys_of(tree.range(..key(5))), vec![0, 1, 2, 3, 4]);
+        assert_eq!(keys_of(tree.range(key(2998)..)), vec![2998, 2999]);
+        assert_eq!(tree.keys().count(), 3000);
+    }
+
+    /// `write` is all or nothing: an error inside writes nothing.
+    #[test]
+    fn a_failed_write_leaves_nothing_behind() {
+        let store = Store::temporary();
+        let tree = store.open_tree("t").unwrap();
+        tree.insert(b"kept", b"1").unwrap();
+        let failed: Result<()> = store.write(|txn| {
+            let table = txn.table(&tree)?;
+            table.insert(b"new", b"2")?;
+            table.remove(b"kept")?;
+            Err(Error::other("stop"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(tree.get(b"kept").unwrap().as_deref(), Some(&b"1"[..]));
+        assert!(!tree.contains_key(b"new").unwrap());
+    }
+
+    /// Everything written is there after the store is dropped without any
+    /// shutdown (as after a hard kill) and opened again, and ids handed out
+    /// before are never handed out again.
+    #[test]
+    fn data_and_ids_survive_a_reopen() {
+        let dir = crate::storage::TestDir::new();
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let file = dir.0.join("kv.sqlite");
+        let last_id = {
+            let store = Store::open(&file, 1 << 20).unwrap();
+            let tree = store.open_tree("docs").unwrap();
+            tree.insert(b"a", b"1").unwrap();
+            store.insert(b"server", b"id").unwrap();
+            let ids: Vec<u64> = (0..5).map(|_| store.generate_id().unwrap()).collect();
+            assert!(ids.windows(2).all(|w| w[1] > w[0]));
+            *ids.last().unwrap()
+        };
+        let store = Store::open(&file, 1 << 20).unwrap();
+        assert!(store.has_tree("docs"));
+        assert_eq!(store.open_tree("docs").unwrap().get(b"a").unwrap().as_deref(), Some(&b"1"[..]));
+        assert_eq!(store.get(b"server").unwrap().as_deref(), Some(&b"id"[..]));
+        assert!(store.generate_id().unwrap() > last_id, "an id was reused after a reopen");
+        store.raise_ids_above(1_000_000).unwrap();
+        assert!(store.generate_id().unwrap() > 1_000_000);
+        store.drop_tree("docs").unwrap();
+        assert!(!store.has_tree("docs"));
+    }
+
+    #[test]
+    fn update_and_insert_if_absent() {
+        let store = Store::temporary();
+        let tree = store.open_tree("t").unwrap();
+        tree.insert_if_absent(b"k", b"first").unwrap();
+        tree.insert_if_absent(b"k", b"second").unwrap();
+        assert_eq!(tree.get(b"k").unwrap().as_deref(), Some(&b"first"[..]));
+        let after = tree.update(b"n", |old| Some([old.unwrap_or(b"").to_vec(), b"x".to_vec()].concat())).unwrap();
+        assert_eq!(after.as_deref(), Some(&b"x"[..]));
+        let kept = tree.update(b"n", |_| None).unwrap();
+        assert_eq!(kept.as_deref(), Some(&b"x"[..]), "None leaves the value as it was");
+        assert!(tree.remove(b"n").unwrap());
+        assert!(!tree.remove(b"n").unwrap());
+        tree.clear().unwrap();
+        assert!(tree.is_empty().unwrap());
+    }
+}
