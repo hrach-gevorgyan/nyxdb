@@ -5,6 +5,19 @@
 > `COUCHDB_CLONE_*` env var prefix (now `NYXDB_*`) — left as an honest
 > historical record rather than rewritten.
 
+## Unreleased
+
+**`_changes` filtered by doc ids.** `POST /{db}/_changes?filter=_doc_ids`
+with `{"doc_ids": [...]}` (what PouchDB sends for
+`replicate.from(remote, {doc_ids})`) used to get a 405, so filtered
+replication failed. It now works in normal, longpoll and continuous mode,
+as does `GET` with `doc_ids` in the query. `last_seq` still moves past
+changes the filter leaves out, and a filtered longpoll waits for a listed
+doc rather than waking on any write. Other filters (design-doc filters,
+`_selector`, `_view`) are a 400 instead of being ignored: ignoring them
+sent every doc. Tested in `test/integration/doc_ids.js`, including real
+PouchDB 8 and 9.
+
 ## v0.2.0
 
 **The store is SQLite instead of sled.** sled's last finished release is

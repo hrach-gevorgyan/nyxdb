@@ -72,6 +72,7 @@ fn db_not_found() -> ApiError {
 /// `CouchDB` clients (`PouchDB` included) expect a JSON body on error
 /// responses, e.g. `{"error":"not_found","reason":"missing"}` — a bare
 /// status code with an empty body fails their JSON parsing.
+#[derive(Debug)]
 struct ApiError(StatusCode, &'static str, &'static str);
 
 impl IntoResponse for ApiError {
@@ -118,7 +119,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/{db}/_revs_diff", post(revs_diff))
         .route("/{db}/_bulk_get", post(bulk_get))
         .route("/{db}/_local/{id}", get(get_local).put(put_local).delete(delete_local))
-        .route("/{db}/_changes", get(changes))
+        .route("/{db}/_changes", get(changes).post(changes_post))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require_auth))
         // Outermost: catches everything the handlers above don't produce
         // themselves — genuinely unmatched routes, malformed JSON bodies,

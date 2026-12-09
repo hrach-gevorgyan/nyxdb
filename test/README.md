@@ -8,7 +8,8 @@
   server instance: one-shot replication, `live:true` two-device sync,
   editing an already-replicated doc without creating phantom conflicts,
   deletions reaching replicas that already have the doc, batches over 100
-  docs and near the body limit (`large_batches.js`), and
+  docs and near the body limit (`large_batches.js`), `_changes` and
+  replication filtered by `doc_ids` (`doc_ids.js`), and
   (`checkpoint_resume.js`, spawns its own server on port 8298) resuming
   from the replication checkpoint across a server restart. Runs on
   PouchDB 8.0.1 by default; `POUCHDB=9` runs it on 9.x (what Offlog

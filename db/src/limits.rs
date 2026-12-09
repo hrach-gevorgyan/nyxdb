@@ -3,7 +3,7 @@
 /// Per-request limits: at most `slots` requests in progress (more wait for
 /// a slot), and each answered 408 if it takes longer than `timeout` —
 /// including reading its body, so a stalled upload can't hold memory and
-/// a slot forever. Authenticated `GET .../_changes` is exempt from both
+/// a slot forever. Authenticated `GET`/`POST .../_changes` is exempt from both
 /// (`exempt`): a longpoll legitimately waits (its own `timeout`, default
 /// 60 s) and continuous feeds never end.
 #[derive(Clone)]
@@ -17,10 +17,11 @@ pub struct Limits {
 }
 
 /// Whether `request` may skip the request timeout and slot limit: only an
-/// authenticated GET of a `_changes` feed. Before v0.1.8 the path alone
-/// decided, so an unauthenticated request named `.../_changes` did too.
+/// authenticated GET or POST (`filter=_doc_ids`) of a `_changes` feed.
+/// Before v0.1.8 the path alone decided, so an unauthenticated request
+/// named `.../_changes` did too.
 pub fn exempt(request: &axum::extract::Request, creds: &crate::auth::Credentials) -> bool {
-    request.method() == axum::http::Method::GET
+    matches!(*request.method(), axum::http::Method::GET | axum::http::Method::POST)
         && request.uri().path().ends_with("/_changes")
         && crate::auth::is_authorized(request.headers(), creds)
 }
@@ -60,7 +61,7 @@ mod tests {
         builder.body(axum::body::Body::empty()).unwrap()
     }
 
-    /// Only an authenticated GET of a feed may skip the request timeout
+    /// Only an authenticated GET or POST of a feed may skip the request timeout
     /// and slot limit; before v0.1.8 any request whose path ended in
     /// `/_changes` did, authenticated or not.
     #[test]
@@ -71,7 +72,9 @@ mod tests {
         assert!(exempt(&request("GET", "/db/_changes", Some(good)), &creds));
         assert!(!exempt(&request("GET", "/db/_changes", None), &creds), "unauthenticated");
         assert!(!exempt(&request("GET", "/db/_changes", Some(bad)), &creds), "wrong password");
-        assert!(!exempt(&request("POST", "/db/_changes", Some(good)), &creds), "not a GET");
+        assert!(exempt(&request("POST", "/db/_changes", Some(good)), &creds), "filtered feed");
+        assert!(!exempt(&request("POST", "/db/_changes", None), &creds), "unauthenticated POST");
+        assert!(!exempt(&request("PUT", "/db/_changes", Some(good)), &creds), "not GET or POST");
         assert!(!exempt(&request("GET", "/db/doc", Some(good)), &creds), "not a feed");
     }
 }

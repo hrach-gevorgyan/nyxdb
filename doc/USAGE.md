@@ -528,7 +528,8 @@ Reproduce with `test/benchmark/`, `test/load/` (scale via
    support — inline JSON only.
 6. **No Mango, views, `_security`, `_session`, clustering, or
    server-triggered replication.** Design docs are stored and
-   replicated, but nothing runs them.
+   replicated, but nothing runs them. `_changes` supports only
+   `filter=_doc_ids`; other filters are refused with a 400.
 7. **`POST /{db}/_compact` runs before it answers** and only collects
    attachment bytes (old revision bodies are already dropped on write).
    `GET /{db}` has no `sizes`/`disk_size`.
