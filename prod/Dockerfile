@@ -1,10 +1,13 @@
-FROM rust:1-slim AS builder
+# Two stages: build the release binary, then copy it into a slim runtime
+# image that runs as an unprivileged user with its data on a volume.
+FROM rust:1-slim-trixie AS builder
 WORKDIR /app
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock ./
 COPY db ./db
-RUN cargo build --release --manifest-path db/Cargo.toml
+# --locked: exactly the dependency versions the tests ran against.
+RUN cargo build --release --locked --manifest-path db/Cargo.toml
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --create-home --home-dir /data --shell /usr/sbin/nologin nyxdb

@@ -1,0 +1,10 @@
+# The image only needs Cargo.toml, Cargo.lock and db/ (see prod/Dockerfile).
+# Without this, the whole build output and any local data would be sent to
+# the Docker daemon as build context.
+target
+data
+data-*
+**/node_modules
+test
+doc
+.git
