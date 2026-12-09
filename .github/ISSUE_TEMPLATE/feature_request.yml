@@ -1,0 +1,20 @@
+name: Feature request
+description: Something NyxDB should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you need?
+      description: The problem you're trying to solve, and which client or app it's for.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would solve it?
+      description: An endpoint, a setting, a behaviour. If CouchDB does it, how CouchDB does it.
+  - type: markdown
+    attributes:
+      value: |
+        NyxDB implements CouchDB's replication protocol, not all of CouchDB: Mango, views, `_session` and clustering are out of scope (see doc/roadmap.md).

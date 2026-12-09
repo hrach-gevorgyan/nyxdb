@@ -1,0 +1,46 @@
+name: Bug report
+description: Something NyxDB does wrong, or a sync that misbehaves.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Security problems: please use private reporting instead (see SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: NyxDB version
+      description: "`curl http://127.0.0.1:5984/` shows it."
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: OS and how you run it
+      placeholder: "Windows 11, release binary / Ubuntu 24.04, Docker"
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: Client
+      placeholder: "PouchDB 9.0.0 in Chrome / an app built on PouchDB / curl"
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: Requests and responses, a few lines of code, or the documents involved (`GET /{db}/{id}?revs=true&open_revs=all`).
+  - type: textarea
+    id: logs
+    attributes:
+      label: Server log
+      description: Lines around the problem (`RUST_LOG=info,tower_http=debug` adds one line per request).
+      render: text

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/hrach-gevorgyan/nyxdb/security/advisories/new
+    about: Please report security problems privately, not as a public issue.
+  - name: Documentation
+    url: https://github.com/hrach-gevorgyan/nyxdb/blob/master/doc/USAGE.md
+    about: Every endpoint and setting, and where NyxDB differs from CouchDB.

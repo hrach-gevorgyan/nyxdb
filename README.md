@@ -226,10 +226,11 @@ prod/   Docker deployment
 ## Contributing
 
 Issues and pull requests are welcome — bug reports from real use most of all.
-The code and `doc/` are written to be picked up by a newcomer (or an AI
-assistant): start with [doc/USAGE.md](doc/USAGE.md) and
-[doc/MAINTENANCE.md](doc/MAINTENANCE.md). If what you found is a
-vulnerability rather than a bug, please follow [SECURITY.md](SECURITY.md).
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to report a bug and how
+changes are made here (test first, then `node test/run_all.js`). The code and
+`doc/` are written to be picked up by a newcomer (or an AI assistant). If what
+you found is a vulnerability rather than a bug, please follow
+[SECURITY.md](SECURITY.md).
 
 Built solo, with Claude doing much of the hands-on engineering under review.
 
