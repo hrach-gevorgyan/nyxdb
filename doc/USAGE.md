@@ -16,18 +16,26 @@ Mango queries, no MapReduce views, no clustering.
 See [roadmap.md](roadmap.md) for what's done and [changelog.md](changelog.md)
 for why decisions were made.
 
-**Status**: Phases 0–4 done (spike, revision trees, live replication,
-hardening, attachments). Verified with a real PouchDB client, a load test, and a
-differential test against real CouchDB 3.5.2 — see §5.
+**Status** (v0.2.0): replication with PouchDB 8 and 9, conflicts, live
+changes, attachments, SQLite storage with automatic upgrades from older
+versions. Verified by about 40 suites in CI and a differential test against
+a real CouchDB 3.5.2 — see §5.
 
 ## 2. Running it
 
+Download a binary for Windows or Linux from the
+[latest release](https://github.com/hrach-gevorgyan/nyxdb/releases/latest)
+and run it, start the Docker image
+(`docker compose -f prod/docker-compose.yml up -d --build`), or build from
+source:
+
 ```bash
-cargo run --manifest-path db/Cargo.toml
+cargo run --release --manifest-path db/Cargo.toml
 ```
 
 Binds `127.0.0.1:5984`, stores data under `./data`. Both configurable —
-see §3.
+see §3. For running it as a service, behind TLS, with backups, see
+[prod/README.md](../prod/README.md).
 
 On first run it generates HTTP Basic auth credentials and logs the
 username (password is in `<data dir>/credentials.json`, or set
@@ -471,11 +479,11 @@ see `roadmap.md`.
 
 | Method | Checks | Where |
 |---|---|---|
-| Unit tests (45) | Winner-picking, conflicts, deletion/recreation, `_revs_diff`, ancestry walk, pruning/stemming, first-write `_changes` visibility, seq-index migration, persisted server id, longpoll race, unreadable docs in `_changes`, attachment sweep (conflict leaves, a write in progress, the age rule), interrupted attachment migration, doc counts and winners index, connection expiry, SO_KEEPALIVE, `_changes` exemption, legacy digests | `db/src/**/*.rs` |
+| Unit tests (52) | Winner-picking, conflicts, deletion/recreation, `_revs_diff`, ancestry walk, pruning/stemming, first-write `_changes` visibility, seq-index migration, persisted server id, longpoll race, unreadable docs in `_changes`, attachment sweep (conflict leaves, a write in progress, the age rule), interrupted attachment migration, doc counts and winners index, connection expiry, SO_KEEPALIVE, `_changes` exemption, legacy digests, the SQLite layer (paging, all-or-nothing writes, reopening, ids never reused) | `db/src/**/*.rs` |
 | Real PouchDB client, on 8.0.1 and 9.x | One-shot and `live:true` two-device sync; edits and deletions of already-synced docs stay conflict-free; batches over 100 docs and near the body limit; checkpoint resume across a restart | `test/integration/` (`POUCHDB=9` for 9.x) |
 | Revision history | `_bulk_get` `revs`/`latest`; `GET` `revs`/`revs_info`/`open_revs`/`rev`; long histories stay bounded | `test/revisions/` |
 | Concurrency | Concurrent writers to one doc keep every branch; `_changes` followers miss nothing under many writers | `test/concurrency/`, `test/changes_follow/` |
-| Durability | Every acknowledged write survives a hard kill; upgrading from v0.1.5 and v0.1.7 (real binaries) moves attachments to files and survives two kills midway | `test/durability/`, `test/migration/` |
+| Durability and upgrades | Every acknowledged write survives a hard kill. Upgrades from the real v0.1.5, v0.1.7 and v0.1.8 binaries: the sled store is copied into SQLite while being killed again and again, attachments move to files, and restarts afterwards change nothing | `test/durability/`, `test/migration/`, `test/sled_upgrade/` |
 | Feeds | longpoll/continuous `heartbeat` and `timeout` | `test/feeds/` |
 | HTTP surface | Database creation and names; `_deleted`, `DELETE`, `_local` revs; `_all_docs`, `_design/…`, db info, `_changes?limit` | `test/databases/`, `test/write_semantics/`, `test/read_surface/` |
 | Operations | Clean startup failures, including damaged stores and credentials; bounded memory; no stalls under heavy scans; request timeout, concurrency limit, tracing, CORS max-age | `test/startup/`, `test/memory/`, `test/blocking/`, `test/ops/` |
@@ -495,16 +503,13 @@ changes instead of catching up. See `changelog.md`.
 
 ## 6. Benchmarks
 
-Full numbers, including memory and disk vs. real CouchDB, are in
-[BENCHMARKS.md](BENCHMARKS.md), re-run and updated after every
-release (last tested: v0.1.4, 2026-07-27). Summary: ~52x smaller
-install, several times faster writes, comparable reads, ~3x lighter
-memory, and within ~5% of CouchDB's disk usage per document.
-
-v0.1.7 against v0.1.6 is in BENCHMARKS.md's first section: reads,
-`_changes`, bulk writes and memory about the same; single-doc writes
-~1.2 ms instead of ~0.2 ms (every write is on disk before it is
-acknowledged).
+Full numbers, method and history are in [BENCHMARKS.md](BENCHMARKS.md).
+On v0.2.0 (SQLite), same machine as CouchDB 3.5.2: bulk writes ~17× faster
+(58,124 vs 3,498 docs/s), single writes ~8× faster (0.97 vs 7.91 ms, each on
+disk before the reply), single reads ~22× faster (0.14 vs 3.14 ms), idle
+memory 8 MB against 144 MB, and a ~8 MB binary against a ~229 MB install.
+Concurrent single-document writes are the one place the gap is small
+(~1,300 vs ~540 writes/s), because each write waits for the disk.
 
 Reproduce with `test/benchmark/`, `test/load/` (scale via
 `LOAD_BULK_SIZE`/`LOAD_SUBSCRIBERS`).

@@ -46,6 +46,10 @@ CouchDB's own replication protocol design.
 
 ## 2. Run the server
 
+Download a binary for Windows or Linux from the
+[latest release](https://github.com/hrach-gevorgyan/nyxdb/releases/latest)
+and run it, or build from source:
+
 ```bash
 cargo run --release --manifest-path db/Cargo.toml
 ```
