@@ -1,0 +1,41 @@
+# cargo audit configuration (read by `cargo audit`, run in CI on every push).
+#
+# Every advisory ignored below reaches NyxDB only through `sled` 0.34, and
+# sled is in the build for one reason: the one-time import of stores written
+# by NyxDB v0.1.8 and earlier, which kept their data in sled
+# (db/src/import_sled.rs). Since v0.2.0 the store is SQLite; the server never
+# uses sled for anything else. sled 0.34 is its last release and pins
+# zstd 0.9 / zstd-safe 4.x, so these crates can't be upgraded while it stays.
+#
+# Why that's acceptable for now:
+# - sled runs once per data directory, at the first start of v0.2.0 or later,
+#   on the user's own local store files, then never again (the old store is
+#   moved to <data>/sled-backup).
+# - Nothing from the network reaches sled or zstd. The import decompresses
+#   (zstd::stream::decode_all) and compresses (zstd::block) data the same
+#   NyxDB process wrote earlier. Crafting a malicious frame means writing to
+#   the data directory, and anyone who can do that can already change the data
+#   itself.
+# - The advisories below are about APIs sled never calls (dictionaries,
+#   multithreaded contexts, training, StableInBuffer) or, for 0403/0397, about
+#   decompressing a frame that fails, which needs damaged or crafted local
+#   files.
+#
+# sled, and with it every entry here, will be removed in a later version, once
+# the stores that need the import have been upgraded. Remove each ignore when
+# that happens; don't add new ones here for anything that isn't sled-only.
+
+[advisories]
+ignore = [
+    # zstd-safe 4.x (via sled -> zstd 0.9), import only:
+    "RUSTSEC-2026-0403", # uninitialized memory when streaming decompression of a legacy frame fails
+    "RUSTSEC-2026-0395", # use-after-free with CParameter::StableInBuffer (not used by sled)
+    "RUSTSEC-2026-0397", # OutBuffer::around_pos exposes uninitialized memory
+    "RUSTSEC-2026-0399", # use-after-free through init_using_cdict/ddict (no dictionaries in sled)
+    "RUSTSEC-2026-0400", # dictionary use-after-free after a one-shot call (no dictionaries in sled)
+    "RUSTSEC-2026-0401", # out-of-bounds read in train_from_buffer (sled doesn't train)
+    "RUSTSEC-2026-0406", # use-after-free on a multithreaded context (sled is single-threaded here)
+    # Unmaintained crates pulled in only by sled, import only:
+    "RUSTSEC-2025-0057", # fxhash no longer maintained
+    "RUSTSEC-2024-0384", # instant unmaintained
+]
