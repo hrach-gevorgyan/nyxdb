@@ -5,7 +5,7 @@ use super::*;
 
 /// `/{db}/_design/{name}`: design docs are ordinary docs whose id holds a
 /// `/`, which the `/:db/:id` route can't capture.
-pub(super) fn design_id(db_name: String, name: String) -> Path<(String, String)> {
+pub(super) fn design_id(db_name: String, name: &str) -> Path<(String, String)> {
     Path((db_name, format!("_design/{name}")))
 }
 
@@ -14,7 +14,7 @@ pub(super) async fn get_design(
     Path((db_name, name)): Path<(String, String)>,
     params: Query<GetDocParams>,
 ) -> Result<Json<Value>, ApiError> {
-    get_doc(state, design_id(db_name, name), params).await
+    get_doc(state, design_id(db_name, &name), params).await
 }
 
 pub(super) async fn put_design(
@@ -23,7 +23,7 @@ pub(super) async fn put_design(
     params: Query<PutDocParams>,
     body: Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    put_doc(state, design_id(db_name, name), params, body).await
+    put_doc(state, design_id(db_name, &name), params, body).await
 }
 
 pub(super) async fn delete_design(
@@ -31,13 +31,13 @@ pub(super) async fn delete_design(
     Path((db_name, name)): Path<(String, String)>,
     params: Query<DeleteDocParams>,
 ) -> Result<Json<Value>, ApiError> {
-    delete_doc(state, design_id(db_name, name), params).await
+    delete_doc(state, design_id(db_name, &name), params).await
 }
 
 /// The body of one stored revision, as every read path returns it:
 /// `_id`/`_rev`, `_deleted:true` for a tombstone, and — when asked for
 /// with `revs=true` — `_revisions` (`{start, ids}`, hash parts newest
-/// first). Without `_revisions`, a pulling PouchDB stores an incoming
+/// first). Without `_revisions`, a pulling `PouchDB` stores an incoming
 /// revision as a new root beside the copy it already has, turning every
 /// edit of an already-replicated doc into a phantom conflict — see
 /// `doc/changelog.md` (v0.1.6).
@@ -72,6 +72,8 @@ pub(super) fn current_body(db: &Db, id: &str) -> Option<Value> {
     (!node.deleted).then(|| node.body.clone())
 }
 
+// By value: it is passed straight to `map_err`.
+#[allow(clippy::needless_pass_by_value)]
 pub(super) fn attachment_error(err: crate::attachments::AttachmentError) -> ApiError {
     match err {
         crate::attachments::AttachmentError::Invalid => ApiError(StatusCode::BAD_REQUEST, "bad_request", "invalid attachment data"),
@@ -100,7 +102,7 @@ pub(super) struct GetDocParams {
 }
 
 /// Picks the revision a single-doc read is about: `rev` if given (404
-/// `missing` if it isn't stored — a pulling PouchDB asks for each branch
+/// `missing` if it isn't stored — a pulling `PouchDB` asks for each branch
 /// by rev, and must never silently get another branch's content), else
 /// the winner (404 `deleted` if the winner is a tombstone).
 pub(super) fn resolve_rev<'t>(tree: &'t RevTree, rev: Option<&str>) -> Result<(&'t RevId, &'t RevNode), ApiError> {
@@ -130,7 +132,7 @@ pub(super) async fn get_doc(
 
 pub(super) fn get_doc_blocking(state: &AppState, db_name: &str, id: &str, params: &GetDocParams) -> Result<Json<Value>, ApiError> {
     let db = state.db(db_name)?;
-    let tree = db.get_tree(id).map_err(|_| internal_error())?;
+    let tree = db.get_tree(id).map_err(server_error)?;
     let tree = tree.ok_or_else(not_found)?;
     if let Some(open_revs) = params.open_revs.as_deref() {
         return open_revs_response(&db, &tree, id, open_revs, params).map(Json);
@@ -165,8 +167,8 @@ pub(super) fn get_doc_blocking(state: &AppState, db_name: &str, id: &str, params
     Ok(Json(body))
 }
 
-/// `GET /{db}/{id}?open_revs=...` — CouchDB's documented JSON shape (what
-/// PouchDB asks for with `Accept: application/json`): an array with one
+/// `GET /{db}/{id}?open_revs=...` — `CouchDB`'s documented JSON shape (what
+/// `PouchDB` asks for with `Accept: application/json`): an array with one
 /// `{"ok": doc}` per revision found and `{"missing": rev}` per requested
 /// rev that isn't stored. `all` means every leaf, tombstones included.
 /// With `latest=true`, each requested rev is replaced by the leaves
@@ -250,7 +252,7 @@ pub(super) async fn put_doc(
             "missing_stub" => attachment_error(crate::attachments::AttachmentError::MissingStub(String::new())),
             _ => internal_error(),
         })?;
-        db.flush().await.map_err(|_| internal_error())?;
+        db.flush().map_err(server_error)?;
         return Ok(Json(json!({"ok": true, "id": id, "rev": rev})));
     }
 
@@ -258,9 +260,9 @@ pub(super) async fn put_doc(
         let _gate = db.attachment_writer();
         let previous = current_body(&db, &id);
         crate::attachments::extract_inline_attachments(&db, &mut body, previous.as_ref()).map_err(attachment_error)?;
-        write_doc(&db, &feed, &id, body).map_err(|_| internal_error())
+        write_doc(&db, &feed, &id, body).map_err(server_error)
     })?;
-    db.flush().await.map_err(|_| internal_error())?;
+    db.flush().map_err(server_error)?;
     Ok(Json(json!({"ok": true, "id": id, "rev": rev})))
 }
 
@@ -323,7 +325,7 @@ pub(super) fn conflict() -> ApiError {
 /// `DELETE /{db}/{id}?rev=<rev>` — writes a tombstone on top of `rev`,
 /// which must be a current leaf (409 otherwise). On a conflicted doc,
 /// deleting a losing leaf removes that branch: this is the request
-/// PouchDB's `db.remove(id, losingRev)` sends to resolve a conflict on a
+/// `PouchDB`'s `db.remove(id, losingRev)` sends to resolve a conflict on a
 /// remote, and it used to get 405 (the route didn't exist). Without
 /// `rev`, the live winner is deleted. The leaf check happens inside the
 /// write lock, so a concurrent write can't redirect the delete.
@@ -354,13 +356,13 @@ pub(super) async fn delete_doc(
             Ok(rev)
         })
     })
-    .map_err(|_| internal_error())?;
+    .map_err(server_error)?;
     let (_, rev) = written?;
-    db.flush().await.map_err(|_| internal_error())?;
+    db.flush().map_err(server_error)?;
     Ok(Json(json!({"ok": true, "id": id, "rev": rev})))
 }
 
-/// Like CouchDB's, the rev hash covers the parent and the deleted flag as
+/// Like `CouchDB`'s, the rev hash covers the parent and the deleted flag as
 /// well as the body — otherwise two tombstones with the same (empty) body
 /// at the same generation on different branches would get the same rev
 /// id and collide in the tree.
@@ -368,7 +370,7 @@ pub(super) fn rev_hash(parent: Option<&str>, deleted: bool, body: &Value) -> u64
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(parent.unwrap_or("").as_bytes());
-    hasher.update([deleted as u8]);
+    hasher.update([u8::from(deleted)]);
     hasher.update(body.to_string().as_bytes());
     let digest = hasher.finalize();
     u64::from_be_bytes(digest[0..8].try_into().unwrap())

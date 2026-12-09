@@ -30,13 +30,13 @@ pub(super) async fn bulk_docs(
         } else {
             bulk_docs_new_edits_false(&db, &feed, docs)
         }
-    })?;
+    });
     // One flush per batch, before acknowledging any of it.
-    db.flush().await.map_err(|_| internal_error())?;
+    db.flush().map_err(server_error)?;
     Ok(response)
 }
 
-pub(super) fn bulk_docs_new_edits_true(db: &Db, feed: &ChangeFeed, docs: &[Value]) -> Result<Json<Value>, ApiError> {
+pub(super) fn bulk_docs_new_edits_true(db: &Db, feed: &ChangeFeed, docs: &[Value]) -> Json<Value> {
     // Validate and store attachments first, then write every doc that
     // passed in one batch (one transaction — see `Db::try_update_trees`).
     let mut results: Vec<Option<Value>> = Vec::with_capacity(docs.len());
@@ -46,9 +46,7 @@ pub(super) fn bulk_docs_new_edits_true(db: &Db, feed: &ChangeFeed, docs: &[Value
         let mut doc = doc.clone();
         let id = doc
             .get("_id")
-            .and_then(Value::as_str)
-            .map(String::from)
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            .and_then(Value::as_str).map_or_else(|| uuid::Uuid::new_v4().to_string(), String::from);
         if let Some(obj) = doc.as_object_mut() {
             obj.remove("_id");
         }
@@ -84,13 +82,13 @@ pub(super) fn bulk_docs_new_edits_true(db: &Db, feed: &ChangeFeed, docs: &[Value
             Err(_) => json!({"id": id, "error": "internal_error", "reason": "failed to write document"}),
         });
     }
-    Ok(Json(Value::Array(results.into_iter().map(|r| r.expect("every doc has a result")).collect())))
+    Json(Value::Array(results.into_iter().map(|r| r.expect("every doc has a result")).collect()))
 }
 
-/// Real CouchDB returns `[]` on a fully successful `new_edits:false`
+/// Real `CouchDB` returns `[]` on a fully successful `new_edits:false`
 /// push (the rev is dictated by the client, so there's nothing new to
 /// report) — only failures show up in the response array.
-pub(super) fn bulk_docs_new_edits_false(db: &Db, feed: &ChangeFeed, docs: &[Value]) -> Result<Json<Value>, ApiError> {
+pub(super) fn bulk_docs_new_edits_false(db: &Db, feed: &ChangeFeed, docs: &[Value]) -> Json<Value> {
     let error_row = |id: &str, reason: &'static str| {
         let error = match reason {
             "failed to write document" => "internal_error",
@@ -124,7 +122,7 @@ pub(super) fn bulk_docs_new_edits_false(db: &Db, feed: &ChangeFeed, docs: &[Valu
     if written.is_err() {
         errors.extend(ids.iter().map(|id| error_row(id, "failed to write document")));
     }
-    Ok(Json(Value::Array(errors)))
+    Json(Value::Array(errors))
 }
 
 /// A `new_edits:false` doc, ready to insert: its revision chain (newest
@@ -215,9 +213,8 @@ pub(super) fn revs_diff_blocking(state: &AppState, db_name: &str, payload: &Valu
     for (doc_id, revs) in requested {
         let revs: Vec<String> = revs
             .as_array()
-            .map(|arr| arr.iter().filter_map(|r| r.as_str().map(String::from)).collect())
-            .unwrap_or_default();
-        let tree = db.get_tree(doc_id).map_err(|_| internal_error())?.unwrap_or_default();
+            .map_or_default(|arr| arr.iter().filter_map(|r| r.as_str().map(String::from)).collect());
+        let tree = db.get_tree(doc_id).map_err(server_error)?.unwrap_or_default();
         let missing: Vec<&String> = tree.missing(&revs);
         if !missing.is_empty() {
             result.insert(doc_id.clone(), json!({"missing": missing}));
@@ -230,15 +227,15 @@ pub(super) fn revs_diff_blocking(state: &AppState, db_name: &str, payload: &Valu
 /// fetch each doc body in one round-trip instead of N individual `GET`s
 ///. If `rev` is omitted, returns the current winner; deleted
 /// docs/missing revs report as `error` entries rather than failing the
-/// whole batch, matching CouchDB's per-item error shape.
+/// whole batch, matching `CouchDB`'s per-item error shape.
 #[derive(serde::Deserialize, Default)]
 pub(super) struct BulkGetParams {
     revs: Option<bool>,
     latest: Option<bool>,
 }
 
-/// `revs`/`latest` can arrive in the query string (CouchDB's documented
-/// form, what PouchDB sends) or as top-level fields of the request body
+/// `revs`/`latest` can arrive in the query string (`CouchDB`'s documented
+/// form, what `PouchDB` sends) or as top-level fields of the request body
 /// (also seen from clients) — either one turns the option on.
 pub(super) async fn bulk_get(
     State(state): State<AppState>,
@@ -303,7 +300,7 @@ pub(super) fn bulk_get_blocking(state: &AppState, db_name: &str, params: &BulkGe
                 None => json!({"error": {"id": id, "rev": rev_id, "error": "not_found", "reason": "missing"}}),
             }).collect())
         })()
-        .map_err(|_| internal_error())?;
+        .map_err(server_error)?;
 
         results.push(json!({"id": id, "docs": docs}));
     }

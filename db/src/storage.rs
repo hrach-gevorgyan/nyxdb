@@ -117,13 +117,13 @@ const LIVE: &[u8] = b"doc_count";
 const DELETED: &[u8] = b"doc_del_count";
 
 fn read_count(value: Option<Vec<u8>>) -> u64 {
-    value.and_then(|v| v.as_slice().try_into().ok()).map(u64::from_be_bytes).unwrap_or(0)
+    value.and_then(|v| v.as_slice().try_into().ok()).map_or(0, u64::from_be_bytes)
 }
 
 /// A winners-index value: `[deleted flag][winning rev]`.
 fn encode_winner(rev: &str, deleted: bool) -> Vec<u8> {
     let mut value = Vec::with_capacity(1 + rev.len());
-    value.push(deleted as u8);
+    value.push(u8::from(deleted));
     value.extend_from_slice(rev.as_bytes());
     value
 }
@@ -152,7 +152,7 @@ struct DbLocks {
 
 impl WriteLocks {
     fn for_db(&self, name: &str) -> DbLocks {
-        let mut locks = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut locks = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         locks.entry(name.to_string()).or_default().clone()
     }
 }
@@ -223,7 +223,7 @@ impl Db {
     /// One-time upgrade for databases written before v0.1.8: builds the
     /// winners index and the counts from the trees.
     fn build_winners_index(&self) -> StorageResult<()> {
-        let _guard = self.write_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = self.write_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !self.meta.is_empty()? {
             return Ok(()); // another request built it while we waited
         }
@@ -309,7 +309,7 @@ impl Db {
     /// `seq_log` holds an entry for every write ever made: keep each doc's
     /// newest entry, delete the rest, and build the doc → seq index.
     fn migrate_seq_index(&self) -> StorageResult<()> {
-        let _guard = self.write_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = self.write_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !self.seq_by_doc.is_empty()? {
             return Ok(()); // another request migrated while we waited
         }
@@ -379,7 +379,7 @@ impl Db {
     /// Held by a write from storing (or checking) attachment bytes until
     /// its tree is committed. See `DbLocks::attachments`.
     pub fn attachment_writer(&self) -> RwLockReadGuard<'_, ()> {
-        self.attachment_gate.read().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.attachment_gate.read().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Mark and sweep. (a) Lists every attachment referenced by any stored
@@ -392,7 +392,7 @@ impl Db {
     /// listing and deleting. md5 index entries whose bytes are gone are
     /// removed too.
     pub fn compact_attachments(&self, grace: Duration) -> StorageResult<SweepStats> {
-        let _gate = self.attachment_gate.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _gate = self.attachment_gate.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut referenced: HashSet<String> = HashSet::new();
         for id in self.doc_ids()? {
             let Some(tree) = self.get_tree(&id)? else { continue };
@@ -522,7 +522,7 @@ impl Db {
         feed: &ChangeFeed,
         mut modify: impl FnMut(usize, &mut RevTree) -> Result<T, E>,
     ) -> StorageResult<Vec<Result<(u64, T), E>>> {
-        let _guard = self.write_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = self.write_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Latest tree and seq of every doc this batch touched, in first-touch order.
         let mut pending: Vec<(&str, RevTree, u64)> = Vec::new();
         let mut slots: HashMap<&str, usize> = HashMap::new();
@@ -537,12 +537,9 @@ impl Db {
                 Ok(out) => {
                     tree.prune(REVS_LIMIT);
                     let seq = self.next_seq()?;
-                    match slot {
-                        Some(slot) => pending[slot] = (doc_id, tree, seq),
-                        None => {
-                            slots.insert(doc_id, pending.len());
-                            pending.push((doc_id, tree, seq));
-                        }
+                    if let Some(slot) = slot { pending[slot] = (doc_id, tree, seq) } else {
+                        slots.insert(doc_id, pending.len());
+                        pending.push((doc_id, tree, seq));
                     }
                     results.push(Ok((seq, out)));
                 }
@@ -572,14 +569,14 @@ impl Db {
     }
 
     /// `generate_id()` starts at 0, but `since=0` means "from the very
-    /// start" (no prior checkpoint) — real CouchDB's own convention,
+    /// start" (no prior checkpoint) — real `CouchDB`'s own convention,
     /// where a seq token is never the same value as the "nothing seen
     /// yet" starting point. `changes_since` correctly treats `since` as
     /// exclusive (`seq > since`), so a raw 0 here would make the very
     /// first document ever written to a fresh database permanently
     /// invisible to any `_changes?since=0` poll — which is what every
     /// fresh `db.sync()` starts with. Shifting by 1 keeps persisted seq
-    /// values in 1..=u64::MAX, so 0 is never a real assigned value and
+    /// values in `1..=u64::MAX`, so 0 is never a real assigned value and
     /// can safely mean only "nothing yet." Found live-testing; see
     /// `doc/changelog.md`.
     ///
@@ -647,14 +644,14 @@ impl Db {
     /// Everything written so far is on disk when this returns. Call before
     /// acknowledging a write. Nothing to do today: every store write is on
     /// disk as it returns.
-    pub async fn flush(&self) -> StorageResult<()> {
+    pub fn flush(&self) -> StorageResult<()> {
         Ok(())
     }
 
     /// `_changes?since=N` support: every `(seq, doc_id)` entry with
     /// `seq > since`, in order. Multiple entries can name the same
     /// `doc_id` (each write appends one) — callers dedupe, keeping the
-    /// highest seq per doc, same as real CouchDB's `_changes` semantics.
+    /// highest seq per doc, same as real `CouchDB`'s `_changes` semantics.
     ///
     /// Note: `generate_id()` is a global counter shared across every
     /// database, so a given db's sequence numbers can have gaps where
@@ -671,7 +668,7 @@ impl Db {
                     .try_into()
                     .map_err(|_| StorageError::Corrupt(format!("seq_log key is not 8 bytes: {seq_bytes:?}")))?;
                 let seq = u64::from_be_bytes(seq_array);
-                let doc_id = String::from_utf8(doc_id_bytes.to_vec())
+                let doc_id = String::from_utf8(doc_id_bytes.clone())
                     .map_err(|e| StorageError::Corrupt(format!("seq_log value is not valid UTF-8: {e}")))?;
                 Ok((seq, doc_id))
             })
@@ -748,7 +745,7 @@ pub fn open_store(dir: &Path, cache_bytes: usize) -> Result<Store, String> {
     }
 }
 
-/// CouchDB's database-name rule: starts with a lowercase letter, then
+/// `CouchDB`'s database-name rule: starts with a lowercase letter, then
 /// lowercase letters, digits, and `_ $ ( ) + - /`, at most 238 chars.
 /// This also rules out `_`-prefixed system names (`_users`,
 /// `_replicator`) and `:`, which keeps names from colliding with this
@@ -768,7 +765,7 @@ pub fn db_exists(base: &Store, name: &str) -> bool {
 }
 
 /// This server's identity for `GET /`'s `uuid`, generated on first start
-/// and stored with the data, then reused forever. PouchDB builds its
+/// and stored with the data, then reused forever. `PouchDB` builds its
 /// replication id from it, so a uuid that changed on every start (as it
 /// did before v0.1.7) gave every client a new replication id after each
 /// restart: no checkpoint found, full re-sync from `since=0`.
@@ -788,7 +785,7 @@ mod tests {
     use super::*;
     use serde_json::{json, Value};
 
-    /// Real bug found live-testing against a real PouchDB app: sled's
+    /// Real bug found live-testing against a real `PouchDB` app: sled's
     /// `generate_id()` starts at 0, but `_changes?since=0` (what every
     /// fresh `db.sync()` starts with) means "since the very beginning" —
     /// `changes_since` correctly treats `since` as exclusive, so a raw
@@ -803,7 +800,7 @@ mod tests {
         let db = Db::open(&base, &att.0, "testdb", &WriteLocks::default()).unwrap();
 
         db.update_tree("only-doc", &ChangeFeed::default(), |tree| {
-            tree.insert_revision_chain(&["1-aaa".to_string()], false, serde_json::json!({"x": 1}))
+            tree.insert_revision_chain(&["1-aaa".to_string()], false, serde_json::json!({"x": 1}));
         })
         .unwrap();
 
@@ -915,7 +912,7 @@ mod tests {
             json!({"_attachments": {"f": {"stub": true, "digest": digest, "length": data.len()}}})
         };
         let write = |revs: &[&str], body: Value| {
-            let revs: Vec<String> = revs.iter().map(|r| r.to_string()).collect();
+            let revs: Vec<String> = revs.iter().map(std::string::ToString::to_string).collect();
             db.update_tree("doc", &feed, |tree| tree.insert_revision_chain(&revs, false, body)).unwrap();
         };
         let (old, kept, branch) = (stub(b"old"), stub(b"kept"), stub(b"branch"));
@@ -1000,9 +997,7 @@ mod tests {
         let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             db.migrate_legacy_attachments(10, |_, _| {
                 calls += 1;
-                if calls == 2 {
-                    panic!("killed");
-                }
+                assert!(calls != 2, "killed");
             })
         }));
         assert!(interrupted.is_err());
@@ -1062,7 +1057,7 @@ mod tests {
         let locks = WriteLocks::default();
         let db = Db::open(&base, &att.0, "counts", &locks).unwrap();
         let feed = ChangeFeed::default();
-        let chain = |revs: &[&str]| revs.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+        let chain = |revs: &[&str]| revs.iter().map(std::string::ToString::to_string).collect::<Vec<_>>();
         let put = |id: &str, revs: &[&str], deleted: bool| {
             db.update_tree(id, &feed, |tree| tree.insert_revision_chain(&chain(revs), deleted, json!({}))).unwrap();
         };

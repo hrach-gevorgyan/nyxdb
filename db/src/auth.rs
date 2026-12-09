@@ -1,5 +1,5 @@
 //! HTTP Basic auth. Never ship "admin party" (no auth) as
-//! a default — CouchDB itself does this out of the box and it's a
+//! a default — `CouchDB` itself does this out of the box and it's a
 //! well-known footgun.
 
 use crate::routes::AppState;
@@ -94,7 +94,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
-/// `GET /` (server identification) is exempt — real CouchDB serves this
+/// `GET /` (server identification) is exempt — real `CouchDB` serves this
 /// unauthenticated too, since clients probe it for feature detection
 /// before they necessarily have credentials for a specific db.
 pub async fn require_auth(State(state): State<AppState>, request: Request, next: Next) -> Response {

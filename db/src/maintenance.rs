@@ -19,9 +19,9 @@ const IDLE_BEFORE_TIDY: Duration = Duration::from_secs(3);
 /// How long after startup the first sweep runs.
 const FIRST_SWEEP_DELAY: Duration = Duration::from_secs(60);
 /// How often sweeps run after that.
-const SWEEP_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+const SWEEP_INTERVAL: Duration = Duration::from_hours(24);
 /// A due sweep waits until no request has arrived for this long.
-const IDLE_BEFORE_SWEEP: Duration = Duration::from_secs(5 * 60);
+const IDLE_BEFORE_SWEEP: Duration = Duration::from_mins(5);
 /// Migration progress is logged every this many attachments.
 const PROGRESS_EVERY: usize = 25;
 
@@ -40,7 +40,7 @@ impl Activity {
 }
 
 fn now_millis() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or_default()
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or_default(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// Every database `PUT /{db}` has created.
@@ -89,7 +89,7 @@ pub fn sweep_all(state: &AppState) {
         let Some(db) = open(state, &name) else { continue };
         match db.compact_attachments(state.attachment_grace) {
             Ok(s) if s.files + s.temp_files > 0 => {
-                tracing::info!("swept {name}: {} attachment file(s), {} bytes, {} temp file(s) deleted", s.files, s.bytes, s.temp_files)
+                tracing::info!("swept {name}: {} attachment file(s), {} bytes, {} temp file(s) deleted", s.files, s.bytes, s.temp_files);
             }
             Ok(_) => {}
             Err(e) => tracing::error!("sweeping the attachments of {name} failed: {e}"),

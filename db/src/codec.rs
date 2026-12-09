@@ -18,7 +18,7 @@ pub struct StoredNode {
 fn put_len(out: &mut Vec<u8>, n: usize) {
     let n = n as u64;
     if n < 251 {
-        out.push(n as u8);
+        out.push(u8::try_from(n).expect("below 251"));
     } else if let Ok(n) = u16::try_from(n) {
         out.push(251);
         out.extend(n.to_le_bytes());
@@ -41,11 +41,11 @@ pub fn encode(tree: &StoredTree) -> Vec<u8> {
     put_len(&mut out, tree.nodes.len());
     for (rev, node) in &tree.nodes {
         put_bytes(&mut out, rev.as_bytes());
-        out.push(node.parent.is_some() as u8);
+        out.push(u8::from(node.parent.is_some()));
         if let Some(parent) = &node.parent {
             put_bytes(&mut out, parent.as_bytes());
         }
-        out.push(node.deleted as u8);
+        out.push(u8::from(node.deleted));
         put_bytes(&mut out, &node.body);
     }
     out

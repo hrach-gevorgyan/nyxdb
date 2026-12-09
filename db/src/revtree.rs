@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 pub type RevId = String; // "{generation}-{hash}"
 
-/// CouchDB's default `revs_limit`: how many revisions of history each branch
+/// `CouchDB`'s default `revs_limit`: how many revisions of history each branch
 /// keeps (see `RevTree::prune`) and the most `_revisions` ever reports.
 pub const REVS_LIMIT: usize = 1000;
 
@@ -28,7 +28,7 @@ impl RevTree {
         self.nodes.keys().filter(|id| !parents.contains(id)).collect()
     }
 
-    /// Winner-picking (CouchDB's rule): highest generation, then lexicographically
+    /// Winner-picking (`CouchDB`'s rule): highest generation, then lexicographically
     /// highest hash as tiebreak, among non-deleted leaves (falls back to all
     /// leaves if every leaf is deleted).
     pub fn winner(&self) -> Option<&RevId> {
@@ -72,7 +72,7 @@ impl RevTree {
     /// `_revs_info` are built from. Empty if `rev` isn't in the tree. A
     /// parent that's named but was never stored (a chain pushed without
     /// full ancestry) is still included — its id is known — and the walk
-    /// stops there. Capped at CouchDB's default `revs_limit` (1000).
+    /// stops there. Capped at `CouchDB`'s default `revs_limit` (1000).
     pub fn ancestry(&self, rev: &str) -> Vec<RevId> {
         self.ancestry_limited(rev, REVS_LIMIT)
     }
@@ -128,7 +128,7 @@ impl RevTree {
     }
 
     /// Keeps a tree bounded no matter how often its doc is edited — the
-    /// equivalent of CouchDB's compaction plus revs_limit stemming, done on
+    /// equivalent of `CouchDB`'s compaction plus `revs_limit` stemming, done on
     /// every write:
     ///
     /// - only leaves keep a body; ancestors keep their id and parent link
@@ -142,7 +142,7 @@ impl RevTree {
         let leaves: Vec<RevId> = self.leaves().into_iter().cloned().collect();
         let keep: HashSet<RevId> = leaves.iter().flat_map(|leaf| self.ancestry_limited(leaf, revs_limit)).collect();
         self.nodes.retain(|id, _| keep.contains(id));
-        for (id, node) in self.nodes.iter_mut() {
+        for (id, node) in &mut self.nodes {
             if !leaves.contains(id) {
                 node.body = serde_json::Value::Null;
             }
@@ -161,13 +161,14 @@ impl RevTree {
     /// history we have, must be idempotent and must not clobber a
     /// tombstone's `deleted` flag or an existing node's body.
     pub fn insert_revision_chain(&mut self, chain: &[RevId], leaf_deleted: bool, leaf_body: serde_json::Value) {
+        let mut leaf_body = Some(leaf_body);
         for (i, rev) in chain.iter().enumerate() {
             if self.nodes.contains_key(rev) {
                 continue;
             }
             let parent = chain.get(i + 1).cloned();
             let deleted = i == 0 && leaf_deleted;
-            let body = if i == 0 { leaf_body.clone() } else { serde_json::json!({}) };
+            let body = if i == 0 { leaf_body.take().unwrap_or_default() } else { serde_json::json!({}) };
             self.nodes.insert(rev.clone(), RevNode { parent, deleted, body });
         }
     }
@@ -202,7 +203,7 @@ mod tests {
         RevNode { parent: parent.map(String::from), deleted: false, body: serde_json::json!({ "v": v }) }
     }
 
-    /// Like CouchDB after compaction: only leaves keep a body. Ancestors
+    /// Like `CouchDB` after compaction: only leaves keep a body. Ancestors
     /// keep their id and parent link (history still works) but not their
     /// content, and are never readable.
     #[test]
@@ -238,7 +239,7 @@ mod tests {
         tree.prune(5);
         // 12-m keeps 12..8; 10-s keeps 10-s, 9..6. Nothing reaches 5..1.
         let mut kept: Vec<&str> = tree.nodes.keys().map(String::as_str).collect();
-        kept.sort();
+        kept.sort_unstable();
         assert_eq!(kept, vec!["10-m", "10-s", "11-m", "12-m", "6-m", "7-m", "8-m", "9-m"]);
         assert_eq!(&tree.ancestry("10-s")[..5], ["10-s", "9-m", "8-m", "7-m", "6-m"]);
         assert_eq!(tree.leaves().len(), 2);
@@ -251,7 +252,7 @@ mod tests {
         assert_eq!(tree.ancestry("3-c"), vec!["3-c", "2-b", "1-a"]);
         assert_eq!(tree.ancestry("2-x"), vec!["2-x", "1-a"]);
         assert_eq!(tree.ancestry("1-a"), vec!["1-a"]);
-        assert!(tree.ancestry("9-nope").is_empty());
+        assert_eq!(tree.ancestry("9-nope"), [] as [std::string::String; 0]);
     }
 
     /// A chain pushed without its full ancestry still names its parent
@@ -278,7 +279,7 @@ mod tests {
         assert_eq!(tree.leaves_descending_from("1-a"), vec!["3-c", "2-x"]);
         assert_eq!(tree.leaves_descending_from("2-b"), vec!["3-c"]);
         assert_eq!(tree.leaves_descending_from("3-c"), vec!["3-c"]);
-        assert!(tree.leaves_descending_from("9-nope").is_empty());
+        assert_eq!(tree.leaves_descending_from("9-nope"), [] as [std::string::String; 0]);
     }
 
     #[test]
@@ -329,7 +330,7 @@ mod tests {
         tree.nodes.insert("4-eee".into(), deleted_tombstone);
 
         assert_eq!(tree.winner(), Some(&"3-ddd".to_string()));
-        assert!(tree.conflicts().is_empty());
+        assert_eq!(tree.conflicts(), [] as [std::string::String; 0]);
         // History is preserved, not pruned.
         assert!(tree.nodes.contains_key("3-ccc"));
         assert!(tree.nodes.contains_key("4-eee"));
@@ -352,7 +353,7 @@ mod tests {
     }
 
     /// Recreating a previously-deleted document continues the same branch
-    /// (new generation on top of the tombstone), per real CouchDB
+    /// (new generation on top of the tombstone), per real `CouchDB`
     /// behavior — it does not reset to generation 1.
     #[test]
     fn recreating_a_deleted_document_continues_the_branch_and_undeletes() {
@@ -365,7 +366,7 @@ mod tests {
 
         assert_eq!(tree.winner(), Some(&"3-ccc".to_string()));
         assert!(!tree.nodes[tree.winner().unwrap()].deleted);
-        assert!(tree.conflicts().is_empty());
+        assert_eq!(tree.conflicts(), [] as [std::string::String; 0]);
     }
 
     /// Deep multi-generation branches on both sides of a conflict: the
@@ -493,7 +494,7 @@ mod tests {
     // than folded into the tests above, so a future diff against the
     // upstream suite stays easy to spot.
 
-    /// PouchDB: "Conflict resolution 1" — three same-generation leaves
+    /// `PouchDB`: "Conflict resolution 1" — three same-generation leaves
     /// with no deletions; highest hash wins lexicographically.
     #[test]
     fn pouchdb_conflict_resolution_1_same_generation_lexicographic_tiebreak() {
@@ -504,7 +505,7 @@ mod tests {
         assert_eq!(tree.winner(), Some(&"1-b".to_string()));
     }
 
-    /// PouchDB: "Conflict resolution 2" — higher generation wins even
+    /// `PouchDB`: "Conflict resolution 2" — higher generation wins even
     /// with a lexicographically smaller hash.
     #[test]
     fn pouchdb_conflict_resolution_2_generation_beats_hash() {
@@ -514,7 +515,7 @@ mod tests {
         assert_eq!(tree.winner(), Some(&"2-a".to_string()));
     }
 
-    /// PouchDB: "Conflict resolution 3" — generation must compare as an
+    /// `PouchDB`: "Conflict resolution 3" — generation must compare as an
     /// integer, not as a string: `"10-a"` sorts before `"2-b"` as text,
     /// but generation 10 beats generation 2 numerically. This is the
     /// specific bug class this test guards against.
@@ -526,7 +527,7 @@ mod tests {
         assert_eq!(tree.winner(), Some(&"10-a".to_string()));
     }
 
-    /// PouchDB: "Conflict resolution 4" — a deleted branch (`1-a1` →
+    /// `PouchDB`: "Conflict resolution 4" — a deleted branch (`1-a1` →
     /// `2-a2` → `3-a3`, tombstoned) loses to a shorter but non-deleted
     /// branch (`1-b1`), regardless of the deleted branch's higher
     /// generation.
@@ -542,7 +543,7 @@ mod tests {
         assert_eq!(tree.winner(), Some(&"1-b1".to_string()));
     }
 
-    /// PouchDB: "Conflict resolution 5" — a single non-deleted leaf
+    /// `PouchDB`: "Conflict resolution 5" — a single non-deleted leaf
     /// (`2-a2`) wins over two other deleted leaves, even ones with
     /// otherwise-competitive generation/hash.
     #[test]

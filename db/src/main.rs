@@ -10,9 +10,9 @@ use tower_http::trace::TraceLayer;
 /// CORS only as broad as the actual client needs: `origins=*` is convenient but a real widening of attack
 /// surface once the server is reachable beyond a trusted LAN. Default
 /// is no CORS layer at all (same-origin only; doesn't affect non-browser
-/// clients like PouchDB in Node, which isn't subject to CORS). Set
+/// clients like `PouchDB` in Node, which isn't subject to CORS). Set
 /// `NYXDB_CORS_ORIGINS` to a comma-separated allowlist (e.g. a
-/// specific WebView origin) to enable it for a browser-based client.
+/// specific `WebView` origin) to enable it for a browser-based client.
 fn cors_layer() -> Option<CorsLayer> {
     let origins = std::env::var("NYXDB_CORS_ORIGINS").ok()?;
     let parsed: Vec<axum::http::HeaderValue> = origins
@@ -50,7 +50,7 @@ fn env_number(name: &str, default: u64) -> u64 {
     }
 }
 
-/// Startup exit codes, so whatever launches NyxDB (Offlog runs it as a
+/// Startup exit codes, so whatever launches `NyxDB` (Offlog runs it as a
 /// sidecar) can tell failures apart without parsing text.
 const EXIT_CONFIG: i32 = 2;
 const EXIT_DATA: i32 = 3;
@@ -74,11 +74,14 @@ async fn main() {
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
     let data_dir = std::env::var("NYXDB_DATA").unwrap_or_else(|_| "./data".into());
-    // Accepted from older setups, no longer used: documents are lz4 (storage.rs).
-    if let Ok(level) = std::env::var("NYXDB_COMPRESSION_LEVEL")
-        && !level.parse::<i32>().is_ok_and(|level| (1..=22).contains(&level)) {
+    // Accepted from older setups (sled's zstd level), so they keep starting;
+    // no longer used: documents are lz4 (storage.rs). Still checked, as before.
+    if let Ok(level) = std::env::var("NYXDB_COMPRESSION_LEVEL") {
+        if !level.parse::<i32>().is_ok_and(|level| (1..=22).contains(&level)) {
             fail(EXIT_CONFIG, &format!("NYXDB_COMPRESSION_LEVEL must be an integer from 1 to 22, got {level:?}"));
         }
+        tracing::warn!("NYXDB_COMPRESSION_LEVEL is ignored since v0.2.0 (the SQLite store compresses documents itself)");
+    }
     // The page cache. Attachment bytes are files and never enter it.
     let cache_mb: usize = match std::env::var("NYXDB_CACHE_MB") {
         Err(_) => 32,
@@ -147,7 +150,7 @@ async fn main() {
     }
     let limits = nyxdb::limits::Limits {
         timeout: (timeout_secs > 0).then(|| std::time::Duration::from_secs(timeout_secs)),
-        slots: Arc::new(tokio::sync::Semaphore::new(slots as usize)),
+        slots: Arc::new(tokio::sync::Semaphore::new(usize::try_from(slots).unwrap_or(usize::MAX))),
         activity,
         creds,
     };
@@ -175,7 +178,7 @@ async fn main() {
     let connection_limits = nyxdb::server::ConnectionLimits {
         header_timeout: std::time::Duration::from_secs(env_number("NYXDB_HEADER_TIMEOUT_SECS", 30).max(1)),
         idle_timeout: std::time::Duration::from_secs(env_number("NYXDB_IDLE_TIMEOUT_SECS", 120).max(1)),
-        max_connections: env_number("NYXDB_MAX_CONNECTIONS", 256).max(1) as usize,
+        max_connections: usize::try_from(env_number("NYXDB_MAX_CONNECTIONS", 256).max(1)).unwrap_or(usize::MAX),
     };
 
     let addr = std::env::var("NYXDB_ADDR").unwrap_or_else(|_| "127.0.0.1:5984".into());
@@ -234,7 +237,7 @@ async fn shutdown_signal() {
         }
     };
     tokio::select! {
-        _ = ctrl_c => {}
-        _ = platform => {}
+        () = ctrl_c => {}
+        () = platform => {}
     }
 }

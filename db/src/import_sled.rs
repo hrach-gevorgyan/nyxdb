@@ -51,7 +51,7 @@ fn open_sled(dir: &Path) -> Result<sled::Db, String> {
         Ok(Ok(old)) => old,
         Ok(Err(e)) => return Err(format!("can't open the store in {dir:?}: {e}")),
         Err(panic) => {
-            let why = panic.downcast_ref::<String>().cloned().or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()));
+            let why = panic.downcast_ref::<String>().cloned().or_else(|| panic.downcast_ref::<&str>().map(std::string::ToString::to_string));
             return Err(format!("the store in {dir:?} is damaged: {}", why.unwrap_or_else(|| "sled panicked while opening it".into())));
         }
     };
@@ -108,7 +108,7 @@ fn copy(old: &sled::Db, new: &kv::Store) -> Outcome<usize> {
         }
         if name.ends_with("::seq")
             && let Some((seq, _)) = from.last()? {
-                last_id = last_id.max(seq.as_ref().try_into().map(u64::from_be_bytes).unwrap_or(0));
+                last_id = last_id.max(seq.as_ref().try_into().map_or(0, u64::from_be_bytes));
             }
     }
     new.raise_ids_above(last_id)?;
@@ -122,7 +122,7 @@ fn verify(old: &sled::Db, new: &kv::Store) -> Outcome<()> {
     for (name, from) in trees(old)? {
         let into = new.open_tree(name.as_str())?;
         let mut copies = into.iter();
-        for entry in from.iter() {
+        for entry in &from {
             let (key, value) = entry?;
             match copies.next().transpose()? {
                 Some((k, v)) if k == key.as_ref() && v == converted(&name, &value) => {}

@@ -6,6 +6,7 @@
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
+use std::fmt::Write as _;
 use std::ops::{Bound, RangeBounds};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
@@ -79,7 +80,7 @@ fn quoted(name: &str) -> String {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn connect(file: &Path, cache_bytes: usize) -> Result<Connection> {
@@ -125,7 +126,7 @@ impl Store {
             ids: Mutex::new((0, 0)),
             temporary,
         }));
-        let next = store.get(NEXT_ID)?.and_then(|v| v.as_slice().try_into().ok()).map(u64::from_be_bytes).unwrap_or(0);
+        let next = store.get(NEXT_ID)?.and_then(|v| v.as_slice().try_into().ok()).map_or(0, u64::from_be_bytes);
         *lock(&store.0.ids) = (next, next);
         Ok(store)
     }
@@ -175,11 +176,11 @@ impl Store {
     }
 
     pub fn tree_names(&self) -> Vec<String> {
-        self.0.trees.read().unwrap_or_else(|p| p.into_inner()).iter().cloned().collect()
+        self.0.trees.read().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned().collect()
     }
 
     pub fn has_tree(&self, name: &str) -> bool {
-        self.0.trees.read().unwrap_or_else(|p| p.into_inner()).contains(name)
+        self.0.trees.read().unwrap_or_else(std::sync::PoisonError::into_inner).contains(name)
     }
 
     /// Opens a tree, creating it if need be. Cheap when it exists: a
@@ -188,7 +189,7 @@ impl Store {
         let name = name.into();
         if !self.has_tree(&name) {
             self.write(|txn| Ok(txn.0.execute_batch(&create_table(&name))?))?;
-            self.0.trees.write().unwrap_or_else(|p| p.into_inner()).insert(name.clone());
+            self.0.trees.write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(name.clone());
         }
         Ok(Tree { store: self.clone(), table: quoted(&name).into(), select: select(&quoted(&name)).into(), name: name.into() })
     }
@@ -196,7 +197,7 @@ impl Store {
     pub fn drop_tree(&self, name: impl AsRef<str>) -> Result<()> {
         let name = name.as_ref();
         self.write(|txn| {
-            self.0.trees.write().unwrap_or_else(|p| p.into_inner()).remove(name);
+            self.0.trees.write().unwrap_or_else(std::sync::PoisonError::into_inner).remove(name);
             Ok(txn.0.execute_batch(&format!("DROP TABLE IF EXISTS {}", quoted(name)))?)
         })
     }
@@ -292,7 +293,7 @@ impl Tree {
     }
 
     pub fn len(&self) -> Result<usize> {
-        self.read(|db| db.prepare_cached(&format!("SELECT count(*) FROM {}", self.table))?.query_row([], |r| r.get::<_, i64>(0))).map(|n| n as usize)
+        self.read(|db| db.prepare_cached(&format!("SELECT count(*) FROM {}", self.table))?.query_row([], |r| r.get::<_, i64>(0))).map(|n| usize::try_from(n).unwrap_or(0))
     }
 
     pub fn is_empty(&self) -> Result<bool> {
@@ -342,6 +343,9 @@ impl Tree {
         })
     }
 
+    // Not an `IntoIterator` for `&Tree`: iterating reads pages from the
+    // database and can fail, which `for x in &tree` would hide.
+    #[allow(clippy::iter_without_into_iter)]
     pub fn iter(&self) -> Iter {
         self.range::<&[u8]>(..)
     }
@@ -395,10 +399,10 @@ impl Iter {
                 Bound::Excluded(k) => (past, k),
                 Bound::Unbounded => continue,
             };
-            sql += &format!(" AND k {op} ?");
+            let _ = write!(sql, " AND k {op} ?"); // writing to a String can't fail
             keys.push(key);
         }
-        sql += &format!(" ORDER BY k {} LIMIT {PAGE}", if self.backwards { "DESC" } else { "ASC" });
+        let _ = write!(sql, " ORDER BY k {} LIMIT {PAGE}", if self.backwards { "DESC" } else { "ASC" });
         let page: VecDeque<Pair> =
             self.tree.read(|db| db.prepare_cached(&sql)?.query_map(rusqlite::params_from_iter(&keys), |r| Ok((r.get(0)?, r.get(1)?)))?.collect())?;
         self.done = page.len() < PAGE;

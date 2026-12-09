@@ -8,13 +8,13 @@ pub(super) struct ChangesParams {
     style: Option<String>,
     feed: Option<String>,
     timeout: Option<u64>,
-    /// Milliseconds, or `true` for CouchDB's default of 60 s.
+    /// Milliseconds, or `true` for `CouchDB`'s default of 60 s.
     heartbeat: Option<String>,
     /// At most this many rows; `last_seq` is then the last returned row's seq.
     limit: Option<usize>,
 }
 
-/// `heartbeat` as a duration: a number of ms, or `true` for 60 s (CouchDB's
+/// `heartbeat` as a duration: a number of ms, or `true` for 60 s (`CouchDB`'s
 /// default). Anything else — absent, `false`, 0, garbage — means none.
 pub(super) fn heartbeat_of(params: &ChangesParams) -> Option<Duration> {
     match params.heartbeat.as_deref()? {
@@ -24,7 +24,7 @@ pub(super) fn heartbeat_of(params: &ChangesParams) -> Option<Duration> {
 }
 
 /// `GET /{db}/_changes` — the core "what changed" feed, in all
-/// three delivery modes PouchDB's `live:true` sync relies on:
+/// three delivery modes `PouchDB`'s `live:true` sync relies on:
 /// - normal: one JSON response with everything since `since`.
 /// - `feed=longpoll`: holds the connection until something changes (or
 ///   `timeout` elapses), then responds exactly like normal mode.
@@ -41,14 +41,14 @@ pub(super) async fn changes(
 
     let heartbeat = heartbeat_of(&params);
     match params.feed.as_deref() {
-        Some("continuous") => blocking(|| changes_continuous(state, db_name, db, since, style_all_docs, heartbeat)),
+        Some("continuous") => blocking(|| changes_continuous(&state, &db_name, db, since, style_all_docs, heartbeat)),
         Some("longpoll") => changes_longpoll(state.feeds.get_or_create(&db_name), db, since, style_all_docs, params.limit, params.timeout, heartbeat).await,
         _ => blocking(|| changes_normal(&db, since, style_all_docs, params.limit)),
     }
 }
 
 /// Of possibly-many `(seq, doc_id)` log entries for the same doc, keep
-/// only the highest seq — matches real CouchDB's `_changes`, which
+/// only the highest seq — matches real `CouchDB`'s `_changes`, which
 /// reports one row per doc even if it changed multiple times in range.
 pub(super) fn dedupe_latest(entries: Vec<(u64, String)>) -> Vec<(u64, String)> {
     let mut latest: HashMap<String, u64> = HashMap::new();
@@ -89,7 +89,7 @@ pub(super) fn changes_normal(db: &Db, since: u64, style_all_docs: bool, limit: O
 }
 
 pub(super) fn changes_body(db: &Db, since: u64, style_all_docs: bool, limit: Option<usize>) -> Result<Value, ApiError> {
-    let entries = db.changes_since(since).map_err(|_| internal_error())?;
+    let entries = db.changes_since(since).map_err(server_error)?;
     // `last_seq` is the highest seq this scan actually covered (or
     // `since` if it found nothing) — never the db's current seq read
     // afterwards. A write landing between the scan and that read would
@@ -142,7 +142,7 @@ pub(super) async fn changes_longpoll(
     Response::builder()
         .header("Content-Type", "application/json")
         .body(Body::from_stream(stream))
-        .map_err(|_| internal_error())
+        .map_err(server_error)
 }
 
 /// Waits until `db` has a change after `since`, or `wait` elapses.
@@ -157,7 +157,7 @@ pub(super) async fn changes_longpoll(
 /// production; the test uses it to land a write in exactly that gap.
 pub(super) async fn wait_for_change(db: &Db, feed: &ChangeFeed, since: u64, wait: Duration, between: impl FnOnce()) -> bool {
     let mut rx = feed.subscribe();
-    if db.current_seq().map(|seq| seq > since).unwrap_or(true) {
+    if db.current_seq().map_or(true, |seq| seq > since) {
         return true;
     }
     between();
@@ -179,19 +179,19 @@ pub(super) struct ContinuousState {
 }
 
 pub(super) fn changes_continuous(
-    state: AppState,
-    db_name: String,
+    state: &AppState,
+    db_name: &str,
     db: Db,
     since: u64,
     style_all_docs: bool,
     heartbeat: Option<Duration>,
 ) -> Result<Response, ApiError> {
-    let feed = state.feeds.get_or_create(&db_name);
+    let feed = state.feeds.get_or_create(db_name);
     let rx = feed.subscribe();
 
-    let entries = db.changes_since(since).map_err(|_| internal_error())?;
+    let entries = db.changes_since(since).map_err(server_error)?;
     let historical = dedupe_latest(entries);
-    let last_seq = historical.last().map(|(seq, _)| *seq).unwrap_or(since);
+    let last_seq = historical.last().map_or(since, |(seq, _)| *seq);
 
     let initial =
         ContinuousState { db, rx, queue: historical.into_iter().collect(), last_seq, style_all_docs, heartbeat };
@@ -235,14 +235,13 @@ pub(super) fn changes_continuous(
                             st.last_seq = event.seq;
                             return Some((Ok(Bytes::from(format!("{row}\n"))), st));
                         }
-                        Ok(None) => continue,
+                        Ok(None) => {}
                         Err(_) => return None,
                     }
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => match blocking(|| st.db.changes_since(st.last_seq)) {
                     Ok(missed) => {
                         st.queue = dedupe_latest(missed).into_iter().collect();
-                        continue;
                     }
                     Err(_) => return None,
                 },
@@ -254,7 +253,7 @@ pub(super) fn changes_continuous(
     Response::builder()
         .header("Content-Type", "application/json")
         .body(Body::from_stream(stream))
-        .map_err(|_| internal_error())
+        .map_err(server_error)
 }
 
 #[cfg(test)]

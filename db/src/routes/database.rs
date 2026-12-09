@@ -21,7 +21,7 @@ pub(super) fn create_db_blocking(state: &AppState, db_name: &str) -> Result<Json
     if crate::storage::db_exists(&state.root, &db_name) {
         return Err(ApiError(StatusCode::PRECONDITION_FAILED, "file_exists", "The database could not be created, the file already exists."));
     }
-    Db::open(&state.root, &state.att_root, &db_name, &state.locks).map_err(|_| internal_error())?;
+    Db::open(&state.root, &state.att_root, &db_name, &state.locks).map_err(server_error)?;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -33,8 +33,8 @@ pub(super) async fn db_info(
         let db = state.db(&db_name)?;
         // CouchDB's `doc_count` is live docs only; tombstones are counted
         // separately. Both are kept up to date by every write.
-        let (live, deleted) = db.doc_counts().map_err(|_| internal_error())?;
-        let update_seq = db.current_seq().map_err(|_| internal_error())?;
+        let (live, deleted) = db.doc_counts().map_err(server_error)?;
+        let update_seq = db.current_seq().map_err(server_error)?;
         Ok(Json(json!({
             "db_name": db_name,
             "doc_count": live,
@@ -47,7 +47,7 @@ pub(super) async fn db_info(
 
 /// A doc's winning rev and whether it is a tombstone (from the index).
 pub(super) fn winner_state(db: &Db, id: &str) -> Result<Option<(String, bool)>, ApiError> {
-    db.winner(id).map_err(|_| internal_error())
+    db.winner(id).map_err(server_error)
 }
 
 #[derive(serde::Deserialize)]
@@ -59,7 +59,7 @@ pub(super) struct AllDocsParams {
     limit: Option<usize>,
     #[serde(default)]
     skip: usize,
-    /// JSON-encoded, like CouchDB (`startkey="a"`); `start_key`/`end_key` too.
+    /// JSON-encoded, like `CouchDB` (`startkey="a"`); `start_key`/`end_key` too.
     #[serde(alias = "start_key")]
     startkey: Option<String>,
     #[serde(alias = "end_key")]
@@ -82,7 +82,7 @@ pub(super) fn json_key(raw: Option<&str>) -> Result<Option<String>, ApiError> {
 pub(super) fn all_docs_row(db: &Db, id: &str, rev: &str, include_docs: bool) -> Result<Value, ApiError> {
     let mut row = json!({"id": id, "key": id, "value": {"rev": rev}});
     if include_docs {
-        let tree = db.get_tree(id).map_err(|_| internal_error())?.ok_or_else(not_found)?;
+        let tree = db.get_tree(id).map_err(server_error)?.ok_or_else(not_found)?;
         let (rev, node) = resolve_rev(&tree, None)?;
         row["doc"] = outgoing_body(db, &tree, id, rev, node, false);
     }
@@ -90,7 +90,7 @@ pub(super) fn all_docs_row(db: &Db, id: &str, rev: &str, include_docs: bool) -> 
 }
 
 /// `GET /{db}/_all_docs` — live docs in id order (tombstones left out),
-/// with CouchDB's inclusive `startkey`/`endkey`, `descending`, `skip`,
+/// with `CouchDB`'s inclusive `startkey`/`endkey`, `descending`, `skip`,
 /// `limit` and `include_docs`. A range scan of the winners index that
 /// stops at `limit`; only `include_docs` reads the returned docs.
 pub(super) async fn all_docs(
@@ -103,12 +103,12 @@ pub(super) async fn all_docs(
         let (start, end) = (json_key(params.startkey.as_deref())?, json_key(params.endkey.as_deref())?);
         let (page, offset) = db
             .live_docs_page(start.as_deref(), end.as_deref(), params.descending, params.skip, params.limit.unwrap_or(usize::MAX))
-            .map_err(|_| internal_error())?;
+            .map_err(server_error)?;
         let rows = page
             .iter()
             .map(|(id, rev)| all_docs_row(&db, id, rev, params.include_docs))
             .collect::<Result<Vec<_>, _>>()?;
-        let (total_rows, _) = db.doc_counts().map_err(|_| internal_error())?;
+        let (total_rows, _) = db.doc_counts().map_err(server_error)?;
         Ok(Json(json!({"total_rows": total_rows, "offset": offset, "rows": rows})))
     })
 }
@@ -132,14 +132,14 @@ pub(super) async fn all_docs_keys(
                 Some((rev, false)) => all_docs_row(&db, id, &rev, params.include_docs)?,
             });
         }
-        let (total_rows, _) = db.doc_counts().map_err(|_| internal_error())?;
+        let (total_rows, _) = db.doc_counts().map_err(server_error)?;
         Ok(Json(json!({"total_rows": total_rows, "offset": 0, "rows": rows})))
     })
 }
 
 /// `POST /{db}/_compact` — deletes attachment files no stored revision
 /// refers to any more (see `Db::compact_attachments`); the same sweep also
-/// runs on its own (`crate::maintenance`). CouchDB answers 202 and
+/// runs on its own (`crate::maintenance`). `CouchDB` answers 202 and
 /// compacts in the background; this runs to completion first.
 pub(super) async fn compact(State(state): State<AppState>, Path(db_name): Path<String>) -> Result<Response, ApiError> {
     blocking(|| {
@@ -154,7 +154,7 @@ pub(super) async fn compact(State(state): State<AppState>, Path(db_name): Path<S
 }
 
 /// `DELETE /{db}` — not part of the replication protocol proper (a
-/// PouchDB client never calls this against a remote it's syncing with),
+/// `PouchDB` client never calls this against a remote it's syncing with),
 /// but a reasonable, low-risk admin operation to support — mainly useful
 /// for test/dev hygiene (tearing down disposable databases) rather than
 /// anything client-driven sync depends on. Deletes the database's
@@ -167,12 +167,12 @@ pub(super) async fn delete_db(
         if !crate::storage::db_exists(&state.root, &db_name) {
             return Err(db_not_found());
         }
-        let db = Db::open(&state.root, &state.att_root, &db_name, &state.locks).map_err(|_| internal_error())?;
+        let db = Db::open(&state.root, &state.att_root, &db_name, &state.locks).map_err(server_error)?;
         {
             // No upload can be storing a file in the folder while it goes.
             let _gate = db.attachment_writer();
             for suffix in ["docs", "local", "seq", "seqidx", "winners", "meta", "attachments", "attmd5"] {
-                state.root.drop_tree(format!("{db_name}::{suffix}")).map_err(|_| internal_error())?;
+                state.root.drop_tree(format!("{db_name}::{suffix}")).map_err(server_error)?;
             }
             db.remove_attachment_files().map_err(|e| {
                 tracing::error!("deleting the attachment folder of {db_name}: {e}");

@@ -1,8 +1,8 @@
-//! Attachment handling. Real CouchDB stores attachment bytes
-//! alongside the document; PouchDB's http adapter can send them either
+//! Attachment handling. Real `CouchDB` stores attachment bytes
+//! alongside the document; `PouchDB`'s http adapter can send them either
 //! inline as base64 JSON (`_attachments.<name>.data`) or via
 //! `multipart/related`. This server only supports the inline JSON form
-//! — no multipart parsing — which covers what a PouchDB client sends by
+//! — no multipart parsing — which covers what a `PouchDB` client sends by
 //! default and keeps the implementation to plain JSON throughout, this
 //! project's whole premise.
 //!
@@ -12,8 +12,8 @@
 //! full data (`?attachments=true`), in which case they're re-inflated
 //! back to inline base64.
 //!
-//! Digests: stubs carry CouchDB's `md5-<base64>` form, because that's
-//! what PouchDB computes for its own copies and what its replicator
+//! Digests: stubs carry `CouchDB`'s `md5-<base64>` form, because that's
+//! what `PouchDB` computes for its own copies and what its replicator
 //! compares to decide whether it already has an attachment — with any
 //! other format every pull re-downloaded every attachment. Bytes stay
 //! content-addressed by sha256 internally (an md5 → sha256 index maps
@@ -25,10 +25,14 @@ use base64::Engine;
 use md5::Md5;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::fmt::Write as _;
 
 /// Internal content address: what `Db::attachments` is keyed by.
 fn content_key(bytes: &[u8]) -> String {
-    let hex: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+    let hex = Sha256::digest(bytes).iter().fold(String::with_capacity(64), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}"); // writing to a String can't fail
+        hex
+    });
     format!("sha256-{hex}")
 }
 
@@ -45,7 +49,7 @@ pub fn md5_digest(bytes: &[u8]) -> String {
 pub enum AttachmentError {
     /// Malformed attachment data (e.g. bad base64) — 400.
     Invalid,
-    /// A stub naming bytes the server doesn't have — CouchDB's 412
+    /// A stub naming bytes the server doesn't have — `CouchDB`'s 412
     /// `missing_stub`.
     MissingStub(String),
 }
@@ -78,21 +82,18 @@ pub fn extract_inline_attachments(db: &Db, body: &mut Value, previous: Option<&V
     for (name, attachment) in attachments.iter_mut() {
         let Some(obj) = attachment.as_object_mut() else { continue };
         let Some(data_b64) = obj.get("data").and_then(Value::as_str).map(String::from) else {
-            match obj.get("digest").and_then(Value::as_str) {
-                Some(digest) => {
-                    if !db.has_attachment(digest).unwrap_or(false) {
-                        return Err(AttachmentError::MissingStub(format!("{name}: unknown digest {digest}")));
-                    }
+            if let Some(digest) = obj.get("digest").and_then(Value::as_str) {
+                if !db.has_attachment(digest).unwrap_or(false) {
+                    return Err(AttachmentError::MissingStub(format!("{name}: unknown digest {digest}")));
                 }
-                None => {
-                    let kept = previous
-                        .and_then(|p| p.get("_attachments"))
-                        .and_then(|a| a.get(name))
-                        .filter(|a| a.get("digest").is_some())
-                        .cloned()
-                        .ok_or_else(|| AttachmentError::MissingStub(format!("{name}: no previous attachment")))?;
-                    *attachment = kept;
-                }
+            } else {
+                let kept = previous
+                    .and_then(|p| p.get("_attachments"))
+                    .and_then(|a| a.get(name))
+                    .filter(|a| a.get("digest").is_some())
+                    .cloned()
+                    .ok_or_else(|| AttachmentError::MissingStub(format!("{name}: no previous attachment")))?;
+                *attachment = kept;
             }
             continue;
         };

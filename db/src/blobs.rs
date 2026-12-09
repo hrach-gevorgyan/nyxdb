@@ -39,7 +39,7 @@ pub struct SweepStats {
 
 impl BlobStore {
     /// The folder for database `db_name` under `att_root`. Database names
-    /// may contain `/` (CouchDB allows it); it becomes `%2F`, which can't
+    /// may contain `/` (`CouchDB` allows it); it becomes `%2F`, which can't
     /// clash because `%` is not allowed in database names.
     pub fn for_db(att_root: &Path, db_name: &str) -> Self {
         Self { dir: att_root.join(db_name.replace('/', "%2F")) }
@@ -181,7 +181,7 @@ fn touch(path: &Path) -> io::Result<()> {
 }
 
 /// Makes a rename or delete in `dir` durable. On Windows a directory can
-/// be opened (FILE_FLAG_BACKUP_SEMANTICS) and flushed like a file.
+/// be opened (`FILE_FLAG_BACKUP_SEMANTICS`) and flushed like a file.
 fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {

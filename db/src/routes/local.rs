@@ -10,9 +10,9 @@ pub(super) async fn get_local(
 ) -> Result<Json<Value>, ApiError> {
     blocking(|| {
         let db = state.db(&db_name)?;
-        let bytes = db.local.get(&id).map_err(|_| internal_error())?;
+        let bytes = db.local.get(&id).map_err(server_error)?;
         let bytes = bytes.ok_or_else(not_found)?;
-        let mut body: Value = serde_json::from_slice(&bytes).map_err(|_| internal_error())?;
+        let mut body: Value = serde_json::from_slice(&bytes).map_err(server_error)?;
         body["_id"] = json!(format!("_local/{id}"));
         if body.get("_rev").is_none() {
             body["_rev"] = json!("0-1"); // stored before revisions were counted
@@ -30,7 +30,7 @@ pub(super) fn local_rev_number(stored: Option<&[u8]>) -> u64 {
 }
 
 /// `_local` docs (replication checkpoints) are single-revision, never
-/// replicated and never in `_changes`. Like CouchDB, each write gets the
+/// replicated and never in `_changes`. Like `CouchDB`, each write gets the
 /// next `0-N` revision — it used to be `0-1` forever — and the client's
 /// own `_id`/`_rev` aren't stored as fields. The increment is one atomic
 /// store update, so concurrent checkpoint writes can't hand out the same
@@ -52,8 +52,8 @@ pub(super) async fn put_local(
             serde_json::to_vec(&next).ok()
         })
     })
-    .map_err(|_| internal_error())?;
-    db.flush().await.map_err(|_| internal_error())?;
+    .map_err(server_error)?;
+    db.flush().map_err(server_error)?;
     let rev = format!("0-{}", local_rev_number(stored.as_deref()));
     Ok(Json(json!({"ok": true, "id": format!("_local/{id}"), "rev": rev})))
 }
@@ -63,10 +63,10 @@ pub(super) async fn delete_local(
     Path((db_name, id)): Path<(String, String)>,
 ) -> Result<Json<Value>, ApiError> {
     let db = state.db(&db_name)?;
-    let removed = blocking(|| db.local.remove(&id)).map_err(|_| internal_error())?;
+    let removed = blocking(|| db.local.remove(&id)).map_err(server_error)?;
     if !removed {
         return Err(not_found());
     }
-    db.flush().await.map_err(|_| internal_error())?;
+    db.flush().map_err(server_error)?;
     Ok(Json(json!({"ok": true, "id": format!("_local/{id}"), "rev": "0-0"})))
 }

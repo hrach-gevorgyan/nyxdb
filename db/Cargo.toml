@@ -28,3 +28,17 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }
 
+
+# Pedantic clippy is on; the lints below are off because they add noise to
+# a binary crate rather than catching anything (docs sections for errors and
+# panics, #[must_use] everywhere), or fight deliberate choices: route modules
+# use `use super::*`, paths are printed with {:?} so they show quoted, and
+# query-parameter structs are naturally a set of bools.
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+wildcard_imports = "allow"
+unnecessary_debug_formatting = "allow"
+struct_excessive_bools = "allow"

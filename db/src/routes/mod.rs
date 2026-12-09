@@ -38,7 +38,7 @@ pub struct AppState {
     pub feeds: ChangeFeedRegistry,
     pub creds: Arc<crate::auth::Credentials>,
     /// Generated once at startup, stable for the process lifetime — real
-    /// CouchDB returns the same uuid on every `GET /` for a given server,
+    /// `CouchDB` returns the same uuid on every `GET /` for a given server,
     /// not a fresh one per request.
     pub server_uuid: Arc<str>,
     /// Per-database write locks — see `Db::update_tree`.
@@ -52,7 +52,7 @@ pub struct AppState {
 
 impl AppState {
     /// Opens an existing database. Only `PUT /{db}` creates one; every
-    /// other route on a db that doesn't exist gets CouchDB's 404 instead
+    /// other route on a db that doesn't exist gets `CouchDB`'s 404 instead
     /// of silently creating it (a typo'd db name in a sync URL used to
     /// produce an empty db and a "successful" sync into it).
     fn db(&self, name: &str) -> Result<Db, ApiError> {
@@ -60,7 +60,7 @@ impl AppState {
             if !crate::storage::db_exists(&self.root, name) {
                 return Err(db_not_found());
             }
-            Db::open(&self.root, &self.att_root, name, &self.locks).map_err(|_| internal_error())
+            Db::open(&self.root, &self.att_root, name, &self.locks).map_err(server_error)
         })
     }
 }
@@ -69,7 +69,7 @@ fn db_not_found() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "not_found", "Database does not exist.")
 }
 
-/// CouchDB clients (PouchDB included) expect a JSON body on error
+/// `CouchDB` clients (`PouchDB` included) expect a JSON body on error
 /// responses, e.g. `{"error":"not_found","reason":"missing"}` — a bare
 /// status code with an empty body fails their JSON parsing.
 struct ApiError(StatusCode, &'static str, &'static str);
@@ -84,7 +84,7 @@ fn not_found() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "not_found", "missing")
 }
 
-/// A doc whose current winning revision is a tombstone: real CouchDB
+/// A doc whose current winning revision is a tombstone: real `CouchDB`
 /// reports this the same as a wholesale-missing doc on a plain `GET`
 /// (no `rev=`/`open_revs=` requesting the tombstone explicitly) — the
 /// distinguishing `reason` is what tells a client the id used to exist.
@@ -94,6 +94,15 @@ fn deleted() -> ApiError {
 
 fn internal_error() -> ApiError {
     ApiError(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "internal_error")
+}
+
+/// A 500 for an error the client can't act on (storage, files), logged with
+/// its cause so whoever runs the server can see what went wrong. The client
+/// gets the same generic body as `internal_error`: no internals leak.
+#[allow(clippy::needless_pass_by_value)] // passed to `map_err` by name
+fn server_error(cause: impl std::fmt::Display) -> ApiError {
+    tracing::error!("request failed: {cause}");
+    internal_error()
 }
 
 pub fn build_router(state: AppState) -> Router {

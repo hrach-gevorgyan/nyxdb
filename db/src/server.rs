@@ -8,7 +8,7 @@
 //!   (counted from accept, or from the first byte of a later request);
 //! - an idle timeout: with no request in progress and no bytes either way
 //!   for this long, a keep-alive connection is closed;
-//! - TCP keepalive (SO_KEEPALIVE), so a peer that vanished (phone left the
+//! - TCP keepalive (`SO_KEEPALIVE`), so a peer that vanished (phone left the
 //!   Wi-Fi) is noticed even on a connection waiting on a long request;
 //! - a cap on open connections; more are closed as soon as accepted.
 //!
@@ -58,7 +58,7 @@ impl ConnState {
     }
 
     fn now(&self) -> u64 {
-        self.epoch.elapsed().as_millis() as u64 + 1
+        u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX - 1) + 1
     }
 
     fn on_read(&self) {
@@ -197,7 +197,7 @@ where
                     continue;
                 }
             },
-            _ = &mut shutdown => break,
+            () = &mut shutdown => break,
         };
         let Ok(permit) = slots.clone().try_acquire_owned() else {
             tracing::warn!("refused a connection from {peer}: NYXDB_MAX_CONNECTIONS ({}) are open", limits.max_connections);
