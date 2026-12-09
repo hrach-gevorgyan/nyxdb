@@ -42,8 +42,29 @@ replaced by `db/src/codec.rs`, which writes the same bytes. sled remains
 only to read old stores.
 
 Tests: `test/sled_upgrade` (v0.1.8 writes the data; this build is killed
-again and again mid-copy; nothing may differ), `test/startup` damages the
-new file.
+again and again mid-copy; nothing may differ; then two restarts must show
+everything unchanged and leave `sled-backup` alone), `test/startup`
+damages the new file, unit tests for the SQLite layer (`kv.rs`: paging,
+all-or-nothing writes, reopening, ids never reused).
+
+**Also in this release:**
+
+- **Ready-to-run binaries** for Windows x64 and Linux x64 (static, any
+  distribution) are attached to each release, with checksums.
+- **A 500 now says why in the log** (`request failed: …`); clients get the
+  same response as before. `NYXDB_COMPRESSION_LEVEL` warns that it is
+  ignored.
+- **`cargo audit` runs in CI** with warnings denied. The advisories that
+  reach NyxDB only through sled (kept for the import) are accepted, each
+  with its reason, in `.cargo/audit.toml`; sled goes in a later version.
+  A yanked `serde` is updated.
+- **Docker** builds with `Cargo.lock` (`--locked`) on Debian 13, with a
+  `.dockerignore`. **CI** uses current actions (Node 24) and serializes
+  release runs.
+- **Pedantic clippy** is on and clean.
+- **Docs:** a README for newcomers with diagrams and a benchmark chart, a
+  deployment guide (`prod/README.md`: systemd, Windows, TLS, backups),
+  `CONTRIBUTING.md`, issue forms, a current `SECURITY.md` and roadmap.
 
 ## v0.1.8
 

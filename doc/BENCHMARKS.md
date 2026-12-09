@@ -127,8 +127,8 @@ One machine, one run each, this server's release build vs. a real local
 CouchDB 3.5.2. Not a rigorous statistical benchmark — no repeated
 trials, no varied hardware, and run-to-run variance on a shared
 development machine is real (see the write-throughput note below).
-Good for order-of-magnitude, not a performance guarantee. Reproduce
-with `test/benchmark/vs_couchdb.js`.
+Good for order-of-magnitude, not a performance guarantee. Measured
+with `vs_couchdb.js`, since replaced by `test/benchmark/compare.js`.
 
 **Last tested: 2026-07-27 17:56 UTC, NyxDB v0.1.5, against real CouchDB
 3.5.2.** Write/read/disk/memory/startup numbers below are all from this
