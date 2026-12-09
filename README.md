@@ -1,4 +1,11 @@
 <p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="doc/assets/banner-dark.svg">
+    <img alt="NyxDB — CouchDB's replication protocol, rewritten in Rust" src="doc/assets/banner-light.svg" width="100%">
+  </picture>
+</p>
+
+<p align="center">
   <a href="LICENSE-MIT"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-8B5CF6?style=flat-square"></a>
   <a href="https://github.com/hrach-gevorgyan/nyxdb/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/hrach-gevorgyan/nyxdb?style=flat-square&color=8B5CF6"></a>
   <a href="https://github.com/hrach-gevorgyan/nyxdb/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/hrach-gevorgyan/nyxdb/actions/workflows/ci.yml/badge.svg"></a>
@@ -14,156 +21,224 @@
   <img alt="PouchDB compatible" src="https://img.shields.io/badge/PouchDB-compatible-E2041B?style=flat-square&logo=apachecouchdb&logoColor=white">
 </p>
 
-# NyxDB
+**NyxDB is a small, self-hosted sync server that speaks CouchDB's replication
+protocol.** Point any CouchDB-protocol client at it — [PouchDB](https://pouchdb.com)
+in a browser, a phone app or a desktop app — and `db.sync()` just works:
+live changes, real conflict detection, attachments, offline-first replication.
+It's one ~8 MB binary with SQLite inside, so it runs on a laptop, a home
+server, a NAS or a small VPS, with no Erlang runtime or cluster to look after.
 
-**CouchDB's replication protocol, rewritten in Rust.**
-*Smaller. Faster. Drop-in.*
+**It's for** local-first and offline-first apps that need their devices to
+stay in sync, and for anyone who wants a CouchDB sync target light enough to
+embed or run next to their app. It powers device-to-device sync in
+[Offlog](https://github.com/hrach-gevorgyan/offlog), but isn't tied to it.
+**It isn't** a full CouchDB replacement: no Mango queries, no views, no
+clustering ([what's supported](#compatibility)).
 
-A from-scratch reimplementation of the exact HTTP replication protocol
-a real PouchDB client speaks — `db.sync()`, `db.replicate.to/from()`,
-real conflict detection, live `_changes`, attachments. Point an
-existing PouchDB app at it instead of a real CouchDB server, and it
-just works. Not a full CouchDB replacement — no Mango, no MapReduce
-views, no clustering — and not trying to be one.
-
-Built specifically to be the sync backend for local-first apps that
-already speak this protocol, not a general-purpose CouchDB competitor.
-(Currently powers [Offlog](https://github.com/hrach-gevorgyan/offlog)'s
-device-to-device sync.)
-
-**Jump to:** [Why Rust](#why-rust) · [Benchmarks](#benchmarks) ·
-[Compatibility](#compatibility) · [Install / quickstart](#install--quickstart) ·
-[Documentation](#documentation) · [Contributing](#contributing)
+**Jump to:** [Quickstart](#quickstart) · [Connect a client](#connect-a-client) ·
+[How it works](#how-it-works) · [Benchmarks](#benchmarks) ·
+[Compatibility](#compatibility) · [Configuration](#configuration) ·
+[Documentation](#documentation)
 
 ---
 
-## Why Rust?
+## Quickstart
 
-The original motivation was straightforward: run the same replication
-protocol a Node/Erlang CouchDB server implements, but smaller, faster,
-and lighter to operate — a single static binary instead of a BEAM VM
-and an Erlang/OTP runtime, no JVM-style warm-up, and a fraction of the
-install footprint and idle memory. Rust's ownership model also makes
-the concurrency this protocol actually needs (many long-lived
-`feed=continuous` subscribers, concurrent writers) something the
-compiler checks instead of something you hope you got right — see
-[doc/AUDIT.md](doc/AUDIT.md) for a real bug (a lagging `feed=continuous`
-subscriber silently dropping changes) that surfaced and got fixed
-during hardening. Full reasoning, including optimization attempts that
-didn't pan out, is in [doc/changelog.md](doc/changelog.md).
+Pick one. Each starts a server on `http://127.0.0.1:5984` with its data in
+`./data`.
 
-**Built like a real product, not a prototype.** Every release: full
-test suite (unit, integration with a real PouchDB client, ported
-PouchDB conflict-resolution cases, load/soak, and a differential test
-against a live real CouchDB instance), a security audit process
-([doc/AUDIT.md](doc/AUDIT.md)), and benchmarks re-run and re-verified
-— not left stale from an earlier version. See
-[doc/changelog.md](doc/changelog.md) for the honest history, including
-real bugs found live-testing against a real app and fixed, not swept
-under the rug.
+**Windows** — download `nyxdb-<version>-windows-x64.zip` from the
+[latest release](https://github.com/hrach-gevorgyan/nyxdb/releases/latest),
+unzip it, and in PowerShell in that folder:
+
+```powershell
+$env:NYXDB_USER = "admin"; $env:NYXDB_PASSWORD = "choose-a-password"
+.\nyxdb.exe
+```
+
+**Linux** — download `nyxdb-<version>-linux-x64.tar.gz` (a static binary,
+any distribution) from the
+[latest release](https://github.com/hrach-gevorgyan/nyxdb/releases/latest), then:
+
+```bash
+tar xzf nyxdb-*-linux-x64.tar.gz && cd nyxdb-*-linux-x64
+NYXDB_USER=admin NYXDB_PASSWORD=choose-a-password ./nyxdb
+```
+
+**Docker** — from a clone of this repository:
+
+```bash
+docker compose -f prod/docker-compose.yml up -d --build
+```
+
+**From source** (current stable Rust):
+
+```bash
+cargo run --release --manifest-path db/Cargo.toml
+```
+
+Check it's up:
+
+```bash
+curl http://127.0.0.1:5984/
+# {"couchdb":"Welcome","uuid":"…","version":"0.2.0"}
+```
+
+Every route except `GET /` needs HTTP Basic auth. Without `NYXDB_USER` and
+`NYXDB_PASSWORD`, NyxDB makes up a password on first start and saves it in
+`data/credentials.json`. To reach it from other devices on your network, set
+`NYXDB_ADDR=0.0.0.0:5984`.
+
+## Connect a client
+
+Anything that speaks the CouchDB replication protocol can sync with NyxDB.
+With PouchDB:
+
+```js
+const local = new PouchDB("tasks");
+const remote = new PouchDB("http://127.0.0.1:5984/tasks", {
+  auth: { username: "admin", password: "choose-a-password" },
+});
+
+// Two-way, live, and it resumes by itself after the network comes back.
+local.sync(remote, { live: true, retry: true })
+  .on("change", (info) => console.log("synced", info.direction, info.change.docs.length))
+  .on("error", (err) => console.error(err));
+```
+
+PouchDB creates the remote database (`tasks`) on first use. Every device that
+syncs with the same database sees the same documents, and edits made offline
+are merged when the device reconnects; when two devices change the same
+document, both versions are kept as a conflict, exactly as CouchDB would.
+
+Moving an existing app off CouchDB? See [doc/MIGRATING.md](doc/MIGRATING.md).
+
+## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="doc/assets/how-it-works-dark.svg">
+    <img alt="Clients replicate with NyxDB over the CouchDB protocol; NyxDB keeps revision trees and stores them in SQLite, with attachments as files" src="doc/assets/how-it-works-light.svg" width="100%">
+  </picture>
+</p>
+
+- **Every write is on disk before the reply.** SQLite in WAL mode with full
+  sync: a hard kill or power cut never loses a write the client was told
+  succeeded.
+- **Real revision trees.** Each document keeps its history (stemmed at 1,000
+  revisions, like CouchDB), so conflicts are detected and kept, never
+  silently overwritten.
+- **Live changes.** `_changes` in normal, longpoll and continuous modes, with
+  heartbeats — what `sync({ live: true })` relies on.
+- **Attachments as plain files**, one per distinct content, swept when no
+  revision uses them any more.
+- **Safe to leave running.** Request and connection limits, idle timeouts,
+  bounded memory, and a store that refuses to start rather than serve damaged
+  data.
+- **Upgrades itself.** Stores from older versions (including the sled-based
+  v0.1.x) are converted on the first start and verified entry by entry.
 
 ## Benchmarks
 
-One machine, median of 3 runs, release build vs. a real local CouchDB
-3.5.2 — order-of-magnitude numbers, not a lab-grade benchmark. Full
-methodology, historical progression, and honest caveats in
-**[doc/BENCHMARKS.md](doc/BENCHMARKS.md)**, re-run and updated after
-every release.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="doc/assets/benchmarks-dark.svg">
+    <img alt="NyxDB v0.2.0 vs CouchDB 3.5.2: bulk write 58,124 vs 3,498 docs/s; single write 0.97 vs 7.91 ms; single read 0.14 vs 3.14 ms; idle memory 8.3 vs 144 MB" src="doc/assets/benchmarks-light.svg" width="100%">
+  </picture>
+</p>
 
-**Last tested: v0.1.7 vs CouchDB 3.5.2, 2026-10-11, median of 3 runs.**
-
-| | NyxDB | Real CouchDB | Ratio |
-|---|---|---|---|
-| Install size | 5.98 MB | ~229 MB | **~38x smaller** |
-| Bulk write (5,000 docs, one `_bulk_docs`) | ~22,500 docs/sec | ~3,500 docs/sec | **~6.4x faster** |
-| Single-doc write (on disk before the reply) | 1.38 ms | 7.91 ms | **~5.7x faster** |
-| Single-doc read | 0.19 ms | 3.14 ms | **~17x faster** |
-| PouchDB pull of 5,700 docs | 0.62 s | 2.61 s | **~4.2x faster** |
-| Idle memory | 28 MB | 144 MB | **~5x lighter** |
-
-Same machine for both, median of 3 runs; run-to-run spread is about
-±20%. Disk after the same workload is also smaller (3 MB vs 13 MB before
-CouchDB compacts). Details, and v0.1.6 for comparison, in
-[doc/BENCHMARKS.md](doc/BENCHMARKS.md).
+One machine, order-of-magnitude numbers rather than a lab benchmark. NyxDB
+v0.2.0 was measured on 2026-12-08 (median of 9 runs) and CouchDB 3.5.2 on
+2026-10-11 (median of 3), both with `test/benchmark/compare.js`. Full tables,
+method and caveats: [doc/BENCHMARKS.md](doc/BENCHMARKS.md).
 
 ## Compatibility
 
 | Feature | Status |
 |---|---|
-| `db.sync()` / `db.replicate.to/from()` | ✅ Supported |
+| `db.sync()` / `db.replicate.to/from()`, PouchDB 8 and 9 | ✅ Supported |
 | `new_edits:false` replication push, real conflict detection | ✅ Supported |
-| `_changes` (normal / longpoll / continuous) | ✅ Supported |
+| `_changes` (normal / longpoll / continuous, heartbeat) | ✅ Supported |
 | `_local` checkpoints | ✅ Supported |
 | `_bulk_docs`, `_bulk_get`, `_revs_diff` | ✅ Supported |
 | Revision history on reads (`revs`, `revs_info`, `open_revs`, `latest`) | ✅ Supported |
 | Attachments (inline base64 + standalone endpoints) | ✅ Supported |
 | `_all_docs`, `_design/…` docs (stored, not run), `DELETE` docs | ✅ Supported |
 | Attachment compaction (`POST /{db}/_compact`) | ✅ Supported |
-| HTTP Basic auth | ✅ Supported |
+| HTTP Basic auth, CORS (opt-in) | ✅ Supported |
 | `multipart/related` attachment uploads | ❌ Not planned |
 | Mango (`_find`), MapReduce views | ❌ Not planned |
 | `_session` cookie auth | ❌ Not planned |
 | Clustering | ❌ Not planned |
 
-Full endpoint-by-endpoint reference and exact differences from real
-CouchDB: **[doc/USAGE.md](doc/USAGE.md)**.
+Every endpoint, and exactly where NyxDB differs from CouchDB:
+[doc/USAGE.md](doc/USAGE.md).
 
-## Install / quickstart
+## Configuration
 
-```bash
-cargo run --manifest-path db/Cargo.toml
-```
+Everything is an environment variable; these are the ones you're most likely
+to set. The full list is in [doc/USAGE.md](doc/USAGE.md#3-configuration).
 
-Listens on `127.0.0.1:5984` by default, stores data under `./data`.
-Override with `NYXDB_ADDR` / `NYXDB_DATA`.
+| Variable | Default | What it does |
+|---|---|---|
+| `NYXDB_ADDR` | `127.0.0.1:5984` | Address to listen on (`0.0.0.0:5984` for other devices) |
+| `NYXDB_DATA` | `./data` | Where the data lives |
+| `NYXDB_USER`, `NYXDB_PASSWORD` | generated | The admin login |
+| `NYXDB_CORS_ORIGINS` | off | Origins allowed to call it from a browser |
+| `RUST_LOG` | `info` | Logging; `info,tower_http=debug` logs every request |
 
-HTTP Basic auth is required on every request except `GET /`. See
-[doc/USAGE.md](doc/USAGE.md) for credentials.
-
-```bash
-cargo test --manifest-path db/Cargo.toml
-```
-
-Already syncing an app against a real CouchDB and want to try NyxDB
-instead? See **[doc/MIGRATING.md](doc/MIGRATING.md)**.
+NyxDB speaks plain HTTP. It's meant for a trusted network (home LAN, VPN);
+to expose it to the internet, put a TLS reverse proxy such as Caddy or nginx
+in front ([prod/README.md](prod/README.md)).
 
 ## Documentation
 
 | Document | What's in it |
 |---|---|
-| [doc/USAGE.md](doc/USAGE.md) | How to run it, every endpoint, config, and where it differs from real CouchDB — start here |
-| [doc/MIGRATING.md](doc/MIGRATING.md) | Point an existing PouchDB app (currently on CouchDB) at this server instead |
-| [doc/BENCHMARKS.md](doc/BENCHMARKS.md) | Speed, size, and memory vs. real CouchDB, re-run every release |
-| [doc/AUDIT.md](doc/AUDIT.md) | Security/stability audit process and findings |
-| [SECURITY.md](SECURITY.md) | How to report a vulnerability |
-| [doc/roadmap.md](doc/roadmap.md) | What's done, what's not |
-| [doc/changelog.md](doc/changelog.md) | History of what changed and why, including real bugs found and fixed |
+| [doc/USAGE.md](doc/USAGE.md) | Running it, every endpoint, configuration, differences from CouchDB — **start here** |
+| [doc/MIGRATING.md](doc/MIGRATING.md) | Moving an existing PouchDB app from CouchDB to NyxDB |
+| [prod/README.md](prod/README.md) | Running it with Docker, backups, putting TLS in front |
+| [doc/BENCHMARKS.md](doc/BENCHMARKS.md) | Speed, memory and disk against CouchDB, with the method |
+| [SECURITY.md](SECURITY.md) | Reporting a vulnerability, supported versions |
+| [doc/changelog.md](doc/changelog.md) | What changed in each version, and why |
+| [doc/roadmap.md](doc/roadmap.md) | What's done and what's next |
 
-## Layout
+## Development
+
+```bash
+npm install --prefix test/integration   # once: the PouchDB test clients
+node test/run_all.js                    # everything CI runs
+```
+
+`run_all.js` builds the release binary (zero warnings), runs clippy and the
+unit tests, then about 40 HTTP and PouchDB suites against a scratch server:
+replication with PouchDB 8 and 9, conflicts, durability under hard kills,
+upgrades from earlier releases, memory and disk over time, connection limits.
+See [test/README.md](test/README.md). Repository layout:
 
 ```
-db/     the Rust server (axum + SQLite)
-doc/    documentation — start with doc/USAGE.md
-test/   integration, load, ported PouchDB, and differential tests
-prod/   Docker deployment files
+db/     the server (Rust: axum, SQLite)
+doc/    documentation, release notes, images
+test/   HTTP, PouchDB, upgrade, load and benchmark suites
+prod/   Docker deployment
 ```
 
 ## Contributing
 
-Built solo, with Claude doing the hands-on-keyboard engineering under
-direct review — the codebase and `doc/` are written so an AI assistant
-(or a human) can pick it up the same way for a fork. Real code review,
-fixes, and edge cases found through actual use are genuinely wanted.
-See [doc/roadmap.md](doc/roadmap.md) for what's open, and
-[SECURITY.md](SECURITY.md) if what you found is a vulnerability rather
-than a bug.
+Issues and pull requests are welcome — bug reports from real use most of all.
+The code and `doc/` are written to be picked up by a newcomer (or an AI
+assistant): start with [doc/USAGE.md](doc/USAGE.md) and
+[doc/MAINTENANCE.md](doc/MAINTENANCE.md). If what you found is a
+vulnerability rather than a bug, please follow [SECURITY.md](SECURITY.md).
+
+Built solo, with Claude doing much of the hands-on engineering under review.
 
 ## License
 
-Dual-licensed under either [MIT](LICENSE-MIT) or [Apache License, Version 2.0](LICENSE-APACHE), at your option.
-
----
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at
+your option.
 
 <p align="center"><sub>
-NyxDB is an independent, unofficial reimplementation inspired by Apache CouchDB and is not affiliated with or endorsed by the Apache CouchDB project.
+NyxDB is an independent, unofficial reimplementation inspired by Apache CouchDB
+and is not affiliated with or endorsed by the Apache CouchDB project.
 </sub></p>

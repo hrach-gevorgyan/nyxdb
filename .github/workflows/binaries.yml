@@ -1,0 +1,76 @@
+name: Binaries
+
+# Builds ready-to-run binaries for each version tag and attaches them to its
+# GitHub release (made by release.yml):
+#   nyxdb-<tag>-windows-x64.zip       Windows 10/11, x86-64
+#   nyxdb-<tag>-linux-x64.tar.gz      Linux x86-64, static (musl): any distro
+#   SHA256SUMS-<os>.txt               checksums
+# Separate from release.yml, so a failed build never blocks the release.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            name: windows-x64
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            name: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      # The bundled SQLite is C: a static Linux build needs musl's compiler.
+      - name: Install musl tools
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Build
+        run: cargo build --release --locked --manifest-path db/Cargo.toml --target ${{ matrix.target }}
+
+      - name: Package
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          dir="nyxdb-${tag}-${{ matrix.name }}"
+          mkdir "$dir"
+          cp README.md LICENSE-MIT LICENSE-APACHE "$dir/"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp "target/${{ matrix.target }}/release/nyxdb.exe" "$dir/"
+            7z a "$dir.zip" "$dir" > /dev/null
+            sha256sum "$dir.zip" > "SHA256SUMS-${{ matrix.name }}.txt"
+          else
+            cp "target/${{ matrix.target }}/release/nyxdb" "$dir/"
+            tar czf "$dir.tar.gz" "$dir"
+            sha256sum "$dir.tar.gz" > "SHA256SUMS-${{ matrix.name }}.txt"
+          fi
+
+      # release.yml creates the release once the tag and its notes are both
+      # pushed; wait for it (up to 10 minutes), then attach the files.
+      - name: Attach to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          for i in $(seq 1 40); do
+            gh release view "$tag" > /dev/null 2>&1 && break
+            echo "waiting for release $tag ($i/40)"
+            sleep 15
+          done
+          gh release upload "$tag" nyxdb-"$tag"-${{ matrix.name }}.* "SHA256SUMS-${{ matrix.name }}.txt" --clobber

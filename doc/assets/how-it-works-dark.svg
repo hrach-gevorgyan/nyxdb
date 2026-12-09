@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="520" viewBox="0 0 1280 520" role="img" aria-labelledby="t">
+<title id="t">How NyxDB works: clients replicate over the CouchDB protocol; NyxDB stores data in SQLite and attachment files</title>
+<rect width="1280" height="520" rx="16" fill="#0d1117"/>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#6e7681"/></marker></defs>
+<text x="40" y="52" font-size="24" font-weight="700" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">How it works</text>
+<text x="40" y="76" font-size="15" fill="#9198a1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Clients replicate over HTTP with the CouchDB protocol; NyxDB keeps every revision and stores it durably.</text>
+<rect x="40" y="92" width="270" height="96" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="64" y="134" font-size="22" font-weight="700" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Phone</text>
+<text x="64" y="162" font-size="15" fill="#9198a1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">PouchDB in an app or WebView</text>
+<line x1="318" y1="140" x2="452" y2="140" stroke="#6e7681" stroke-width="2.5" marker-end="url(#ah)" marker-start="url(#ah)"/>
+<rect x="40" y="220" width="270" height="96" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="64" y="262" font-size="22" font-weight="700" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Desktop</text>
+<text x="64" y="290" font-size="15" fill="#9198a1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">PouchDB, Electron, WebView2</text>
+<line x1="318" y1="268" x2="452" y2="268" stroke="#6e7681" stroke-width="2.5" marker-end="url(#ah)" marker-start="url(#ah)"/>
+<rect x="40" y="348" width="270" height="96" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="64" y="390" font-size="22" font-weight="700" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Anything else</text>
+<text x="64" y="418" font-size="15" fill="#9198a1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">any CouchDB-protocol client</text>
+<line x1="318" y1="396" x2="452" y2="396" stroke="#6e7681" stroke-width="2.5" marker-end="url(#ah)" marker-start="url(#ah)"/>
+<rect x="460" y="110" width="380" height="300" rx="12" fill="#161b22" stroke="#a78bfa" stroke-width="2.5"/>
+<g transform="translate(484 128) scale(0.48)">
+  <defs>
+    <linearGradient id="gm48" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#5b21b6"/></linearGradient>
+    <mask id="cm48"><rect width="100" height="100" fill="#fff"/><circle cx="60" cy="38" r="27" fill="#000"/></mask>
+  </defs>
+  <rect width="100" height="100" rx="26" fill="url(#gm48)"/>
+  <circle cx="46" cy="54" r="30" fill="#fff" mask="url(#cm48)"/>
+  <path d="M74 60 l3 8 l8 3 l-8 3 l-3 8 l-3 -8 l-8 -3 l8 -3 z" fill="#fff"/>
+  <circle cx="80" cy="24" r="3.5" fill="#fff" opacity="0.85"/>
+</g>
+<text x="546" y="162" font-size="28" font-weight="800" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">NyxDB</text>
+<circle cx="500" cy="206" r="4" fill="#a78bfa"/><text x="514" y="212" font-size="16" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Revision trees &amp; conflict detection</text>
+<circle cx="500" cy="244" r="4" fill="#a78bfa"/><text x="514" y="250" font-size="16" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Live _changes (longpoll, continuous)</text>
+<circle cx="500" cy="282" r="4" fill="#a78bfa"/><text x="514" y="288" font-size="16" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">_bulk_docs · _bulk_get · _revs_diff</text>
+<circle cx="500" cy="320" r="4" fill="#a78bfa"/><text x="514" y="326" font-size="16" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Basic auth · request &amp; connection limits</text>
+<text x="482" y="392" font-size="13" fill="#9198a1" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace">one binary · HTTP · default port 5984</text>
+<line x1="848" y1="200" x2="958" y2="170" stroke="#6e7681" stroke-width="2.5" marker-end="url(#ah)" marker-start="url(#ah)"/>
+<line x1="848" y1="320" x2="958" y2="350" stroke="#6e7681" stroke-width="2.5" marker-end="url(#ah)" marker-start="url(#ah)"/>
+<rect x="966" y="110" width="274" height="120" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="990" y="150" font-size="20" font-weight="700" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">nyxdb.sqlite</text>
+<text x="990" y="178" font-size="15" fill="#9198a1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">docs, revisions, changes</text>
+<text x="990" y="202" font-size="15" fill="#9198a1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">on disk before each reply</text>
+<rect x="966" y="290" width="274" height="120" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="990" y="330" font-size="20" font-weight="700" fill="#e6edf3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">att/&lt;db&gt;/&lt;sha256&gt;</text>
+<text x="990" y="358" font-size="15" fill="#9198a1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">attachments as plain files,</text>
+<text x="990" y="382" font-size="15" fill="#9198a1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">stored once, swept when unused</text>
+<text x="40" y="470" font-size="14" fill="#9198a1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Data directory: NYXDB_DATA (default ./data). Old sled stores (v0.1.8 and earlier) are upgraded on first start.</text>
+</svg>

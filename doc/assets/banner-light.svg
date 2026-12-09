@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="300" viewBox="0 0 1280 300" role="img" aria-labelledby="t">
+<title id="t">NyxDB — CouchDB's replication protocol, rewritten in Rust</title>
+<rect width="1280" height="300" rx="16" fill="#ffffff"/>
+<g transform="translate(84 70) scale(1.6)">
+  <defs>
+    <linearGradient id="gm160" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#5b21b6"/></linearGradient>
+    <mask id="cm160"><rect width="100" height="100" fill="#fff"/><circle cx="60" cy="38" r="27" fill="#000"/></mask>
+  </defs>
+  <rect width="100" height="100" rx="26" fill="url(#gm160)"/>
+  <circle cx="46" cy="54" r="30" fill="#fff" mask="url(#cm160)"/>
+  <path d="M74 60 l3 8 l8 3 l-8 3 l-3 8 l-3 -8 l-8 -3 l8 -3 z" fill="#fff"/>
+  <circle cx="80" cy="24" r="3.5" fill="#fff" opacity="0.85"/>
+</g>
+<text x="300" y="118" font-size="72" font-weight="800" fill="#1f2328" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">NyxDB</text>
+<text x="302" y="160" font-size="26" fill="#1f2328" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">CouchDB's replication protocol, rewritten in Rust.</text>
+<text x="302" y="190" font-size="18" fill="#59636e" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">A small, self-hosted sync server for PouchDB and any CouchDB-protocol client.</text>
+<rect x="300" y="206" width="185.4" height="34" rx="17" fill="#ede9fe"/><text x="392.7" y="228" text-anchor="middle" font-size="15" fill="#7c3aed" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Single small binary</text>
+<rect x="497.4" y="206" width="142.39999999999998" height="34" rx="17" fill="#ede9fe"/><text x="568.5999999999999" y="228" text-anchor="middle" font-size="15" fill="#7c3aed" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">SQLite storage</text>
+<rect x="651.8" y="206" width="176.79999999999998" height="34" rx="17" fill="#ede9fe"/><text x="740.1999999999999" y="228" text-anchor="middle" font-size="15" fill="#7c3aed" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">PouchDB compatible</text>
+<rect x="840.5999999999999" y="206" width="228.39999999999998" height="34" rx="17" fill="#ede9fe"/><text x="954.8" y="228" text-anchor="middle" font-size="15" fill="#7c3aed" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Windows · Linux · Docker</text>
+</svg>
