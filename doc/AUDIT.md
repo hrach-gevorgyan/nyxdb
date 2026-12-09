@@ -1,8 +1,13 @@
 # Project Audit
 
-A full pass over the codebase before starting Phase 4 (attachments) —
-correctness, stability, and security. Written up so future audits can
-follow the same process instead of starting from scratch.
+A full pass over the codebase for correctness, stability and security,
+first made before attachments were added (mid-2026) and written up so later
+audits follow the same process instead of starting from scratch.
+
+**How to read this:** the checklist below is current — run it before every
+release. The findings under it are a dated record of that first audit; where
+something has changed since, it says so. Current dependency status is in
+[SECURITY.md](../SECURITY.md) and `.cargo/audit.toml`; `cargo audit` runs in CI.
 
 ## How this audit was done
 
@@ -34,17 +39,17 @@ Phase 4.
 ## Findings
 
 ### Safe — verified, no action needed
-- No known CVEs in the dependency tree (`cargo audit`, 205 crates
-  scanned, re-checked before the v0.1.0 release). Three "unmaintained"
-  warnings (`bincode`, direct dependency; `fxhash`/`instant`,
-  transitive via `sled`) — maintenance-status only, not
-  vulnerabilities. `fxhash`/`instant` have no fix available short of
-  replacing `sled` itself (0.34 is its last pre-1.0 release); `bincode`
-  1.x → 2.x is a real option but touches the on-disk storage format
-  directly, deliberately not rushed into this release — revisit if a
-  real advisory appears for any of the three.
+- Dependencies (v0.2.0): `cargo audit` runs in CI with warnings denied.
+  `bincode` is gone (replaced by `db/src/codec.rs`, same bytes). The
+  remaining advisories (`zstd-safe` 4.x, `fxhash`, `instant`) all come
+  through `sled`, kept only to import v0.1.x stores from local files;
+  each is accepted with its reason in `.cargo/audit.toml` until sled is
+  removed. (At the first audit: no CVEs, three "unmaintained" warnings.)
 - No `panic!`/`unreachable!`/`todo!` anywhere in the source.
-- No SQL or shell execution anywhere — no injection surface of that kind.
+- No shell execution anywhere. SQL (since v0.2.0, `db/src/kv.rs` only):
+  every value is a bound parameter; table names are the only text put into
+  SQL, always through `quoted()` (SQL identifier quoting, `"` doubled),
+  and come from database names validated to `[a-z0-9_$()+/-]`.
 - CORS is correctly scoped: explicit allowlist, no wildcard. Credentials
   (`allow_credentials(true)`) were enabled after real-browser testing
   found the combination of `Any` methods/headers with no credentials

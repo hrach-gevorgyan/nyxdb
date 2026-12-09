@@ -148,8 +148,9 @@ plus:
 
 - No TLS built in — terminate it in front (Caddy/nginx) if this ever
   needs to be internet-reachable.
-- No rate limiting — fine for a personal/small-team trusted network,
-  not hardened against abuse from an untrusted client.
+- No per-client rate limit. Request, header and idle timeouts and caps on
+  connections and requests in progress are on by default; for an
+  internet-facing server, add rate limiting in the reverse proxy.
 - Single-node only — no clustering, unlike CouchDB 4.x.
 
 None of these affect a typical local-first app syncing between a

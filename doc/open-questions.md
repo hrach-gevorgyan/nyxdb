@@ -46,19 +46,18 @@ All resolved. Kept as a record of the decision and reasoning, since
       `USAGE.md` §7) — `new_edits:false` pushes carry the client's own
       hash regardless of algorithm, which is the only path real
       replication uses.
-- [x] **Disk size is ~1.29x CouchDB's** (down from 3.5x — see
-      `BENCHMARKS.md`). Tried dictionary compression twice, both made
-      things worse (details in `changelog.md`). Decided: not worth
-      pursuing further — the remaining gap is ~107 bytes/document, well
-      under 2MB even at 20,000 documents. Revisit only if real usage
-      ever shows otherwise.
-- [x] Memory vs. real CouchDB — measured, this server is 2-3x lighter.
-      Not a gap.
+- [x] **Disk and memory vs. CouchDB** — measured, see `BENCHMARKS.md`.
+      On SQLite (v0.2.0) idle memory is ~8 MB against CouchDB's ~144 MB;
+      disk is about the same once SQLite's write-ahead log is folded in.
+      Documents are lz4-compressed when that makes them smaller. (With
+      sled, dictionary compression was tried twice and made things worse;
+      details in `changelog.md`.)
 - [x] Panics on corrupted on-disk data — fixed: `storage.rs` returns
       `StorageResult`/`StorageError` instead of panicking.
 
 ## Scope
-- [x] Attachments — done, Phase 4. See `USAGE.md`.
+- [x] Attachments — done: inline and standalone, stored as files. See
+      `USAGE.md`.
 - [x] `_session` cookie auth, Mango/`_find` proxying — dropped from
       scope entirely. No concrete need arose during Phases 0–4.
 - [x] Discovery/pairing between client and server — decided: out of

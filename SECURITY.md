@@ -2,60 +2,62 @@
 
 ## Supported versions
 
-This is a young, single-maintainer project. Only the latest tagged
-release gets security fixes — there's no backport policy for older
-versions yet.
+NyxDB is a young, single-maintainer project. Security fixes go into the
+latest release only; there are no backports.
 
 | Version | Supported |
 |---|---|
-| Latest (`v0.1.x`) | ✅ |
-| Older | ❌ |
+| Latest `v0.2.x` | ✅ |
+| `v0.1.x` and older | ❌ — upgrade; a v0.1.x store is converted automatically on the first start |
 
 ## Reporting a vulnerability
 
-Please **don't open a public GitHub issue** for a security problem —
-report it privately first so there's time to fix it before details
-are public.
+Please **don't open a public issue** for a security problem; report it
+privately first, so there's time to fix it before the details are public.
 
-Preferred: use GitHub's [private vulnerability reporting](../../security/advisories/new)
-for this repo (Security tab → "Report a vulnerability").
+- **Preferred:** GitHub's
+  [private vulnerability reporting](https://github.com/hrach-gevorgyan/nyxdb/security/advisories/new)
+  (Security tab → "Report a vulnerability").
+- **Otherwise:** email **hrach.gevorgyan@yandex.com**.
 
-If that's not workable, email **hrach.gevorgyan@yandex.com** with:
-- What the issue is and where (endpoint, file, dependency)
-- Steps to reproduce, or a minimal example
-- What you think the impact is
+Please include what the problem is and where (endpoint, file, dependency),
+how to reproduce it, and what you think the impact is. You should hear back
+within a few days. This is a personal project, not a company with an SLA —
+thank you for your patience and for reporting responsibly.
 
-You should get a response within a few days. This is a personal
-project, not a company with an SLA — please be patient, and thank you
-for reporting responsibly instead of disclosing immediately.
+## Scope
 
-## What's in scope
+- The server (`db/`): authentication, request handling, storage, the
+  replication protocol.
+- The Docker files (`prod/`) and the release workflows (`.github/`).
+- Dependencies in `Cargo.lock`, and the test-only `package-lock.json`
+  files under `test/` (these never ship).
 
-- The Rust server itself (`db/`) — auth, request handling, storage,
-  replication-protocol logic.
-- The Docker deployment files (`prod/`).
-- Dependencies in `Cargo.lock` / the `package-lock.json` files under
-  `test/` (even though the latter never ship — see below).
+## Dependencies
 
-## What's already known and tracked
+`cargo audit --deny warnings` runs in CI on every push. A few advisories
+are accepted, each with its reason, in [`.cargo/audit.toml`](.cargo/audit.toml):
+they all reach NyxDB only through `sled`, which is kept solely for the
+one-time import of stores written by v0.1.8 and earlier, reads only the
+user's own local files, and will be removed in a later version. Anything
+not listed there fails the build. `npm audit` covers the test clients.
 
-Known dependency findings are documented rather than hidden:
-- [doc/AUDIT.md](doc/AUDIT.md) — the project's own audit process and
-  findings, including accepted/deferred items with reasoning.
-- [doc/open-questions.md](doc/open-questions.md) — deliberate
-  trade-offs (e.g. plaintext HTTP by default, meant for a trusted LAN,
-  not the open internet — see that file for why).
+The project's own review of correctness, security and stability is in
+[doc/AUDIT.md](doc/AUDIT.md).
 
-`cargo audit` and `npm audit` are run as part of the release process,
-not just once. If you find something not already listed in
-`doc/AUDIT.md`, it's a real report — please send it in.
+## Deploying safely
 
-## Deployment note
-
-NyxDB defaults to plaintext HTTP and is designed for a trusted network
-(home LAN, VPN) — see [doc/open-questions.md](doc/open-questions.md)
-for the reasoning and [doc/MIGRATING.md](doc/MIGRATING.md) for
-deployment guidance. Running it directly on the open internet without
-a TLS-terminating reverse proxy in front is a configuration issue, not
-a vulnerability in the code — but if you think there's a real gap in
-that guidance itself, that's worth reporting too.
+- **NyxDB speaks plain HTTP**, and HTTP Basic auth sends the password with
+  every request. Run it on a trusted network (home LAN, VPN), or put a TLS
+  reverse proxy in front before exposing it to the internet; see
+  [prod/README.md](prod/README.md). Running it on the open internet without
+  TLS is a configuration problem rather than a vulnerability — but if you
+  think the guidance itself has a gap, please report that too.
+- **Credentials:** set `NYXDB_USER`/`NYXDB_PASSWORD`, or let NyxDB generate
+  a password into `<data>/credentials.json` (created with owner-only
+  permissions on Unix). Keep that file out of version control.
+- **Limits that are on by default:** a request body limit, request and
+  header timeouts, an idle-connection timeout, a cap on open connections
+  and on requests in progress (see [doc/USAGE.md](doc/USAGE.md#3-configuration)).
+- **CORS** is off unless `NYXDB_CORS_ORIGINS` lists the allowed origins
+  (never a wildcard).

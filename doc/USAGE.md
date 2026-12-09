@@ -299,10 +299,10 @@ sha256: `<data>/att/<db>/<sha256>` (identical content is stored once,
 however many documents or revisions use it). Each is written to a temp
 file, fsynced and renamed into place before the write is acknowledged.
 Files no revision refers to are deleted by the attachment sweep (see
-`POST /{db}/_compact`). Attachments written before v0.1.8 were stored
-in sled; the first start of v0.1.8 moves them to files in the
-background (`attachment migration finished` in the log), reading them
-from sled meanwhile.
+`POST /{db}/_compact`). Stores from before v0.1.8 kept attachment bytes
+inside the database; after an upgrade they are moved to files in the
+background (`attachment migration finished` in the log) and read from
+their old place until then.
 
 Stub digests are CouchDB's `"md5-<base64>"` form — the same digest
 PouchDB computes for its own copy, which is how its replicator knows it
