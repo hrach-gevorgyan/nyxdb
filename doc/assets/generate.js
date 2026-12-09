@@ -15,9 +15,9 @@
 //   npm install --prefix <dir> opentype.js@1.3.4 @fontsource/hanken-grotesk@5
 //   node doc/assets/generate.js <dir>
 //
-// Style: one typeface, thin strokes, monochrome with a single accent, lots
-// of space. The mark is two points joined by two arcs, one each way: two
-// devices kept in sync.
+// Style: one typeface, dark green and cream, thin strokes, lots of space.
+// The mark ("Exchange") is two half-discs turned opposite ways: the two
+// sides of a sync forming one shape.
 //
 // Benchmark numbers come from doc/BENCHMARKS.md (same machine; NyxDB v0.2.0
 // measured 2026-12-08, median of 9; CouchDB 3.5.2 measured 2026-10-11,
@@ -38,9 +38,15 @@ const FONTS = {
   700: opentype.loadSync(path.join(files, "hanken-grotesk-latin-700-normal.woff")),
 };
 
+// Dark green and cream. Contrast (WCAG): green on the light page 12:1,
+// muted text 5.7:1; cream on the dark page 14.5:1, muted 8.1:1; cream on
+// green (the tile, the social card) 10.9:1. CouchDB's bar clears 3:1 on
+// its page and against NyxDB's bar in both modes. In dark mode the tile
+// turns cream: a green tile would all but vanish on a dark page.
 const THEMES = {
-  light: { page: "#ffffff", ink: "#111111", soft: "#6b6b6b", faint: "#d4d4d4", accent: "#1f6feb", other: "#b8b8b8" },
-  dark: { page: "#0d1117", ink: "#f0f0f0", soft: "#9a9a9a", faint: "#30363d", accent: "#58a6ff", other: "#5a5f66" },
+  light: { page: "#FBF7EE", ink: "#14382B", soft: "#55665B", faint: "#DCD3BE", accent: "#14382B", other: "#8C8571", tile: "#14382B", tileInk: "#F4ECD8" },
+  dark: { page: "#0F1F18", ink: "#F4ECD8", soft: "#B9B39F", faint: "#2C3F35", accent: "#F4ECD8", other: "#6F7D72", tile: "#F4ECD8", tileInk: "#14382B" },
+  brand: { page: "#14382B", ink: "#F4ECD8", soft: "#C8C0A8", faint: "#2C5443", accent: "#F4ECD8", other: "#8C8571", tile: "#F4ECD8", tileInk: "#14382B" },
 };
 
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -76,20 +82,19 @@ ${body}
 `;
 }
 
-/// The mark, in a 100×100 box: two points, two arcs between them.
-function mark(x, y, size, color, accent) {
+/// The mark, "Exchange", in a 100×100 box: two half-discs turned opposite
+/// ways and offset, the two sides of a sync forming one shape, on a tile.
+function mark(x, y, size, t) {
   const s = size / 100;
-  return `<g transform="translate(${x} ${y}) scale(${s})" fill="none" stroke-linecap="round">
-  <path d="M18 50 C 34 18, 66 18, 82 50" stroke="${color}" stroke-width="5"/>
-  <path d="M82 50 C 66 82, 34 82, 18 50" stroke="${accent}" stroke-width="5"/>
-  <circle cx="18" cy="50" r="9" fill="${color}" stroke="none"/>
-  <circle cx="82" cy="50" r="9" fill="${color}" stroke="none"/>
+  return `<g transform="translate(${x} ${y}) scale(${s})">
+  <rect width="100" height="100" rx="24" fill="${t.tile}"/>
+  <path d="M18 47 A20 20 0 0 1 58 47 Z" fill="${t.tileInk}"/>
+  <path d="M42 53 A20 20 0 0 0 82 53 Z" fill="${t.tileInk}"/>
 </g>`;
 }
 
 function logo() {
-  const t = THEMES.light;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 100 100" role="img" aria-label="NyxDB logo">${mark(0, 0, 100, t.ink, t.accent)}</svg>
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 100 100" role="img" aria-label="NyxDB logo">${mark(0, 0, 100, THEMES.light)}</svg>
 `;
 }
 
@@ -97,7 +102,7 @@ const wordmark = (x, y, size, t, anchor) => T("NyxDB", x, y, { size, weight: 700
 const kicker = (s, x, y, t) => T(s, x, y, { size: 14, weight: 700, fill: t.soft, tracking: 0.14 });
 
 function banner(t) {
-  const body = `${mark(96, 70, 120, t.ink, t.accent)}
+  const body = `${mark(96, 70, 120, t)}
 ${wordmark(250, 140, 66, t)}
 ${T("Sync server for PouchDB and the CouchDB replication protocol.", 252, 182, { size: 22, fill: t.soft })}`;
   return svg(1280, 260, "NyxDB — sync server for PouchDB and the CouchDB replication protocol", body, t);
@@ -124,7 +129,7 @@ function howItWorks(t) {
   const left = devices.map(([name, sub, y]) => `${label(330, y - 6, name, sub, t, "end")}\n${link(350, y - 12, cx - 90, cy, t)}`).join("\n");
   const body = `${kicker("HOW IT WORKS", 80, 64, t)}
 ${left}
-${mark(cx - 70, cy - 70, 140, t.ink, t.accent)}
+${mark(cx - 56, cy - 66, 112, t)}
 ${T("NyxDB", cx, cy + 92, { size: 22, weight: 700, fill: t.ink, anchor: "middle", tracking: -0.02 })}
 ${T("revisions · conflicts · live changes", cx, cy + 116, { size: 14, fill: t.soft, anchor: "middle" })}
 ${link(cx + 90, cy, 930, 170, t)}
@@ -172,7 +177,7 @@ ${T("5,000 docs, medians. Method and full tables: doc/BENCHMARKS.md", 80, H - 22
 }
 
 function socialPreview(t) {
-  const body = `${mark(120, 210, 200, t.ink, t.accent)}
+  const body = `${mark(120, 210, 200, t)}
 ${wordmark(380, 300, 108, t)}
 ${T("Sync server for PouchDB and the", 384, 360, { size: 32, fill: t.soft })}
 ${T("CouchDB replication protocol.", 384, 402, { size: 32, fill: t.soft })}
@@ -182,8 +187,9 @@ ${T("github.com/hrach-gevorgyan/nyxdb", 120, 560, { size: 22, fill: t.soft })}`;
 
 const out = __dirname;
 fs.writeFileSync(path.join(out, "logo.svg"), logo());
-fs.writeFileSync(path.join(out, "social-preview.svg"), socialPreview(THEMES.light));
-for (const [mode, t] of Object.entries(THEMES)) {
+fs.writeFileSync(path.join(out, "social-preview.svg"), socialPreview(THEMES.brand));
+for (const mode of ["light", "dark"]) {
+  const t = THEMES[mode];
   fs.writeFileSync(path.join(out, `banner-${mode}.svg`), banner(t));
   fs.writeFileSync(path.join(out, `how-it-works-${mode}.svg`), howItWorks(t));
   fs.writeFileSync(path.join(out, `benchmarks-${mode}.svg`), benchmarks(t));

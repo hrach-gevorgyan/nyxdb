@@ -6,11 +6,11 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE-MIT"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-8B5CF6?style=flat-square"></a>
-  <a href="https://github.com/hrach-gevorgyan/nyxdb/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/hrach-gevorgyan/nyxdb?style=flat-square&color=8B5CF6"></a>
+  <a href="LICENSE-MIT"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-14382B?style=flat-square"></a>
+  <a href="https://github.com/hrach-gevorgyan/nyxdb/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/hrach-gevorgyan/nyxdb?style=flat-square&color=14382B"></a>
   <a href="https://github.com/hrach-gevorgyan/nyxdb/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/hrach-gevorgyan/nyxdb/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/hrach-gevorgyan/nyxdb/commits/master"><img alt="Last commit" src="https://img.shields.io/github/last-commit/hrach-gevorgyan/nyxdb?style=flat-square&color=8B5CF6"></a>
-  <img alt="Commit activity" src="https://img.shields.io/github/commit-activity/m/hrach-gevorgyan/nyxdb?style=flat-square&color=8B5CF6">
+  <a href="https://github.com/hrach-gevorgyan/nyxdb/commits/master"><img alt="Last commit" src="https://img.shields.io/github/last-commit/hrach-gevorgyan/nyxdb?style=flat-square&color=14382B"></a>
+  <img alt="Commit activity" src="https://img.shields.io/github/commit-activity/m/hrach-gevorgyan/nyxdb?style=flat-square&color=14382B">
 </p>
 
 <p align="center">

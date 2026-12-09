@@ -1,6 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 100 100" role="img" aria-label="NyxDB logo"><g transform="translate(0 0) scale(1)" fill="none" stroke-linecap="round">
-  <path d="M18 50 C 34 18, 66 18, 82 50" stroke="#111111" stroke-width="5"/>
-  <path d="M82 50 C 66 82, 34 82, 18 50" stroke="#1f6feb" stroke-width="5"/>
-  <circle cx="18" cy="50" r="9" fill="#111111" stroke="none"/>
-  <circle cx="82" cy="50" r="9" fill="#111111" stroke="none"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 100 100" role="img" aria-label="NyxDB logo"><g transform="translate(0 0) scale(1)">
+  <rect width="100" height="100" rx="24" fill="#14382B"/>
+  <path d="M18 47 A20 20 0 0 1 58 47 Z" fill="#F4ECD8"/>
+  <path d="M42 53 A20 20 0 0 0 82 53 Z" fill="#F4ECD8"/>
 </g></svg>

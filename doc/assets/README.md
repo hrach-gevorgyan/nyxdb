@@ -10,9 +10,12 @@ npm install --prefix ~/nyxdb-fonts opentype.js@1.3.4 @fontsource/hanken-grotesk@
 node doc/assets/generate.js ~/nyxdb-fonts
 ```
 
-Style: one typeface, thin strokes, monochrome with one accent, plenty of
-space. The mark is two points joined by two arcs, one each way: two devices
-kept in sync.
+Style: one typeface, dark green `#14382B` and cream `#F4ECD8`, thin
+strokes, plenty of space. The mark ("Exchange") is two half-discs turned
+opposite ways and offset: the two sides of a sync forming one shape. On a
+dark page the tile turns cream, since a green tile would vanish. Contrast
+(WCAG): text 5.7:1 or more everywhere; cream on green 10.9:1; chart bars
+3:1 or more against their page and each other.
 
 | File | Used in |
 |---|---|
@@ -24,8 +27,9 @@ kept in sync.
 
 The README picks the light or dark version with `<picture>` and
 `prefers-color-scheme`, which follows the reader's GitHub theme. In the
-chart, NyxDB is the accent and CouchDB grey, and every bar carries its value
-and its name as text, so nothing depends on colour alone.
+chart, NyxDB is green (cream in dark mode) and CouchDB a muted grey-green,
+and every bar carries its value and its name as text, so nothing depends on
+colour alone.
 
 **Social preview.** GitHub wants a PNG uploaded by hand (repository Settings →
 General → Social preview). To re-render it after changing the SVG, serve this
