@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="doc/assets/banner-dark.svg">
-    <img alt="NyxDB — CouchDB's replication protocol, rewritten in Rust" src="doc/assets/banner-light.svg" width="100%">
+    <img alt="NyxDB — sync server for PouchDB and the CouchDB replication protocol" src="doc/assets/banner-light.svg" width="100%">
   </picture>
 </p>
 
@@ -118,7 +118,7 @@ Moving an existing app off CouchDB? See [doc/MIGRATING.md](doc/MIGRATING.md).
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="doc/assets/how-it-works-dark.svg">
-    <img alt="Clients replicate with NyxDB over the CouchDB protocol; NyxDB keeps revision trees and stores them in SQLite, with attachments as files" src="doc/assets/how-it-works-light.svg" width="100%">
+    <img alt="Phones, desktops and browsers sync with NyxDB over the CouchDB protocol; NyxDB keeps revisions and stores them in SQLite, with attachments as plain files" src="doc/assets/how-it-works-light.svg" width="100%">
   </picture>
 </p>
 
