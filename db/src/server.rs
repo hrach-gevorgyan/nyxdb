@@ -10,7 +10,9 @@
 //!   for this long, a keep-alive connection is closed;
 //! - TCP keepalive (`SO_KEEPALIVE`), so a peer that vanished (phone left the
 //!   Wi-Fi) is noticed even on a connection waiting on a long request;
-//! - a cap on open connections; more are closed as soon as accepted.
+//! - a cap on open connections. At the cap, a connection that never sent the
+//!   password makes room (`Registry`); only when there is none is the new
+//!   one closed as soon as accepted.
 //!
 //! A request in progress, including a response still streaming (a
 //! longpoll with heartbeat, a continuous feed), is never cut by either
@@ -21,12 +23,14 @@ use axum::body::Bytes;
 use http_body::Frame;
 use hyper::body::Incoming;
 use hyper_util::rt::TokioIo;
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
+use std::net::IpAddr;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -38,6 +42,61 @@ pub struct ConnectionLimits {
     pub header_timeout: Duration,
     pub idle_timeout: Duration,
     pub max_connections: usize,
+}
+
+/// The open connections. Anyone on the network can open one, so a place
+/// held without the password is only lent: it goes to a newcomer when the
+/// server is at its cap. A connection that has sent the
+/// password once is never closed for another.
+#[derive(Default)]
+struct Registry {
+    next_id: AtomicU64,
+    open: Mutex<HashMap<u64, Entry>>,
+}
+
+struct Entry {
+    ip: IpAddr,
+    trusted: Arc<AtomicBool>,
+    evict: Arc<tokio::sync::Notify>,
+}
+
+/// One connection's place, given back on drop.
+struct Place {
+    registry: Arc<Registry>,
+    id: u64,
+    trusted: Arc<AtomicBool>,
+    evicted: Arc<tokio::sync::Notify>,
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.registry.open.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.id);
+    }
+}
+
+impl Registry {
+    /// A place for a connection from `ip`; None when all are in use by
+    /// connections that sent the password.
+    fn take(self: &Arc<Self>, ip: IpAddr, max: usize) -> Option<Place> {
+        // An IPv4 client on a dual-stack socket is the same device.
+        let ip = ip.to_canonical();
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        if open.len() >= max {
+            // The oldest from the address holding the most of them, so a flood
+            // pushes out its own, not a device that has just connected.
+            let mut lent: HashMap<IpAddr, (usize, u64)> = HashMap::new();
+            for (id, e) in open.iter().filter(|(_, e)| !e.trusted.load(Ordering::Acquire)) {
+                let of = lent.entry(e.ip).or_insert((0, *id));
+                *of = (of.0 + 1, of.1.min(*id));
+            }
+            let (_, id) = lent.into_values().max_by_key(|(n, id)| (*n, std::cmp::Reverse(*id)))?;
+            open.remove(&id)?.evict.notify_one();
+        }
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (trusted, evicted) = (Arc::new(AtomicBool::new(false)), Arc::new(tokio::sync::Notify::new()));
+        open.insert(id, Entry { ip, trusted: trusted.clone(), evict: evicted.clone() });
+        Some(Place { registry: self.clone(), id, trusted, evicted })
+    }
 }
 
 /// Activity of one connection, shared by its IO wrapper, its service
@@ -177,12 +236,12 @@ fn set_keepalive(stream: &TcpStream) -> io::Result<()> {
 
 /// Serves `app` on `listener` until `shutdown` resolves, then lets open
 /// connections finish their current request (the caller bounds how long).
-pub async fn serve<S>(listener: TcpListener, app: S, limits: ConnectionLimits, shutdown: impl Future<Output = ()>) -> io::Result<()>
+pub async fn serve<S>(listener: TcpListener, app: S, creds: Arc<crate::auth::Credentials>, limits: ConnectionLimits, shutdown: impl Future<Output = ()>) -> io::Result<()>
 where
     S: Service<axum::extract::Request, Response = axum::response::Response, Error = Infallible> + Clone + Send + 'static,
     S::Future: Send,
 {
-    let slots = Arc::new(tokio::sync::Semaphore::new(limits.max_connections));
+    let registry = Arc::new(Registry::default());
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     tokio::pin!(shutdown);
     loop {
@@ -199,8 +258,8 @@ where
             },
             () = &mut shutdown => break,
         };
-        let Ok(permit) = slots.clone().try_acquire_owned() else {
-            tracing::warn!("refused a connection from {peer}: NYXDB_MAX_CONNECTIONS ({}) are open", limits.max_connections);
+        let Some(place) = registry.take(peer.ip(), limits.max_connections) else {
+            tracing::warn!("refused a connection from {peer}: NYXDB_MAX_CONNECTIONS ({}) are open, all authenticated", limits.max_connections);
             drop(stream);
             continue;
         };
@@ -209,14 +268,18 @@ where
             tracing::warn!("can't enable TCP keepalive for {peer}: {e}");
         }
         let app = app.clone();
+        let creds = creds.clone();
         let mut stop = stop_rx.clone();
         tokio::spawn(async move {
-            let _permit = permit;
+            let trusted = place.trusted.clone();
             let state = Arc::new(ConnState::new());
             let io = TokioIo::new(TrackedIo { inner: stream, state: state.clone() });
             let svc_state = state.clone();
             let service = hyper::service::service_fn(move |request: hyper::Request<Incoming>| {
                 svc_state.request_started();
+                if !trusted.load(Ordering::Acquire) && crate::auth::is_authorized(request.headers(), &creds) {
+                    trusted.store(true, Ordering::Release);
+                }
                 let in_flight = InFlight(svc_state.clone());
                 let mut app = app.clone();
                 async move {
@@ -241,6 +304,10 @@ where
                             break; // dropping `conn` closes the socket
                         }
                     }
+                    () = place.evicted.notified() => {
+                        tracing::debug!("closing connection from {peer}: never authenticated, and its place was needed");
+                        break;
+                    }
                     _ = stop.changed() => conn.as_mut().graceful_shutdown(),
                 }
             }
@@ -253,6 +320,35 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_connection_without_the_password_makes_room_and_one_with_it_never_does() {
+        let registry = Arc::new(Registry::default());
+        let ip = |n: u8| IpAddr::from([10, 0, 0, n]);
+        let count = |n: u8| registry.open.lock().unwrap().values().filter(|e| e.ip == ip(n)).count();
+        let total = || registry.open.lock().unwrap().len();
+
+        let flood: Vec<_> = (0..10).map(|_| registry.take(ip(1), 6).unwrap()).collect();
+        assert_eq!(count(1), 6, "one address can fill an empty server");
+        let phone = registry.take(ip(2), 6).unwrap();
+        phone.trusted.store(true, Ordering::Release);
+        // Just connected, password still on its way: outlives a flood from
+        // two addresses that hold more each.
+        let pc = registry.take(ip(3), 6).unwrap();
+        let more: Vec<_> = (0..50).map(|i| registry.take(ip(if i % 2 == 0 { 1 } else { 4 }), 6).unwrap()).collect();
+        assert_eq!((count(2), count(3)), (1, 1));
+        assert_eq!(total(), 6);
+
+        for e in registry.open.lock().unwrap().values() {
+            e.trusted.store(true, Ordering::Release);
+        }
+        assert!(registry.take(ip(5), 6).is_none(), "all authenticated: only now is a newcomer refused");
+
+        drop(flood);
+        assert_eq!((count(2), count(3)), (1, 1), "an evicted place given back late frees no one else's");
+        drop((phone, pc, more));
+        assert_eq!(total(), 0);
+    }
 
     #[tokio::test]
     async fn accepted_sockets_get_tcp_keepalive() {

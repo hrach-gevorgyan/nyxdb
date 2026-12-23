@@ -152,7 +152,7 @@ async fn main() {
         timeout: (timeout_secs > 0).then(|| std::time::Duration::from_secs(timeout_secs)),
         slots: Arc::new(tokio::sync::Semaphore::new(usize::try_from(slots).unwrap_or(usize::MAX))),
         activity,
-        creds,
+        creds: creds.clone(),
     };
     let mut app = app.layer(axum::middleware::from_fn_with_state(limits, nyxdb::limits::limit_requests)).layer(TraceLayer::new_for_http());
     // CORS must wrap auth (outermost), not the other way round: tower_http's
@@ -195,7 +195,7 @@ async fn main() {
     // on their own, so instead of waiting on them indefinitely, flush as
     // soon as the signal arrives and give connections a short grace period.
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
-    let server = tokio::spawn(nyxdb::server::serve(listener, app, connection_limits, async {
+    let server = tokio::spawn(nyxdb::server::serve(listener, app, creds, connection_limits, async {
         let _ = stop_rx.await;
     }));
     shutdown_signal().await;

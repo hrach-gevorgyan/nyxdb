@@ -61,16 +61,26 @@ async function main() {
     const idle = await closedWithin(`GET / HTTP/1.1\r\nHost: x\r\n\r\n`, 10000);
     check("an idle keep-alive connection is closed after the idle timeout (3 s)", idle !== null && idle >= 2500 && idle < 7000, secs(idle));
 
-    // The cap: six silent connections fill it; a seventh is turned away at once.
-    const held = await Promise.all(
-      [0, 1, 2, 3, 4, 5].map(() => new Promise((resolve) => { const s = net.connect(PORT, "127.0.0.1", () => resolve(s)); s.on("error", () => {}); }))
-    );
+    // The cap: six connections fill it. Silent ones make room, so nobody
+    // without the password can shut the others out; authenticated ones hold.
+    const fill = (send) =>
+      Promise.all(
+        [0, 1, 2, 3, 4, 5].map(() => new Promise((resolve) => { const s = net.connect(PORT, "127.0.0.1", () => { if (send) s.write(send); resolve(s); }); s.on("data", () => {}); s.on("error", () => {}); }))
+      );
+    const strangers = await fill(null);
+    await sleep(200);
+    const past = await fetch(`${server.url}/conn`, { headers: { Authorization: auth, Connection: "close" } }).then((r) => r.status, () => "refused");
+    strangers.forEach((s) => s.destroy());
+    await sleep(300);
+    check("six silent connections at the cap don't shut out a client with the password", past === 200, String(past));
+
+    const held = await fill(`GET /conn HTTP/1.1\r\nHost: x\r\nAuthorization: ${auth}\r\n\r\n`);
     await sleep(200);
     const seventh = await closedWithin(null, 1500);
     held.forEach((s) => s.destroy());
     await sleep(300);
     const after = await fetch(`${server.url}/`).then((r) => r.status, () => "refused");
-    check("with NYXDB_MAX_CONNECTIONS=6, a seventh connection is closed at once", seventh !== null && seventh < 1000, secs(seventh));
+    check("with NYXDB_MAX_CONNECTIONS=6 all authenticated, a seventh connection is closed at once", seventh !== null && seventh < 1000, secs(seventh));
     check("once connections close, new ones are served again", after === 200, String(after));
 
     // Live longpolls outlive both timeouts.
