@@ -150,9 +150,10 @@ async function suites(server) {
       const { code, out } = await runSuite(file, { ...env, ...extra });
       record(label + file, code === 0, `${((Date.now() - started) / 1000).toFixed(1)} s`);
       if (code !== 0) {
-        // Every FAIL/ERROR line, wherever it is, plus the last few lines.
+        // Every FAIL/ERROR line, wherever it is, plus the last 40 lines: an
+        // uncaught error has neither prefix, and its message is above its stack.
         const lines = out.trim().split("\n");
-        const shown = [...new Set([...lines.filter((l) => /^(FAIL|ERROR)/.test(l)), ...lines.slice(-4)])];
+        const shown = [...new Set([...lines.filter((l) => /^(FAIL|ERROR)/.test(l)), ...lines.slice(-40)])];
         console.log(shown.map((l) => "      " + l).join("\n"));
       }
     }
