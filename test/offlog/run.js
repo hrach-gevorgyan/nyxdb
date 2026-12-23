@@ -7,6 +7,29 @@
 // If this fails, a change here would break Offlog's sync.
 
 process.env.POUCHDB = "9";
+
+// TEMPORARY (diagnosing a CI-only crash): on CI a refused fetch during the
+// deliberate server restart below sometimes ends as an unhandled rejection,
+// whose stack stops at the socket. Remember where each fetch started and
+// print that, plus the last step the test reached, if one goes unhandled.
+let step = "start";
+{
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = function tracedFetch(...args) {
+    const startedAt = new Error(`fetch ${String(args[0]).slice(0, 120)} started during step "${step}"`).stack;
+    return realFetch.apply(this, args).catch((err) => {
+      err.startedAt = startedAt;
+      throw err;
+    });
+  };
+  process.on("unhandledRejection", (err) => {
+    console.error(`UNHANDLED REJECTION during step "${step}": ${err?.message} ${err?.cause?.code ?? ""}`);
+    console.error("STARTED AT:", err?.startedAt ?? "(not a fetch)");
+    console.error("REJECTION STACK:", err?.stack);
+    process.exit(1);
+  });
+}
+
 const crypto = require("node:crypto");
 const PouchDB = require("../integration/pouchdb.js");
 const { check, finish, sleep, spawnServer } = require("../lib/harness.js");
@@ -60,15 +83,19 @@ async function main() {
     await until("a photo taken on the phone reaches the PC whole", () => pc.local.getAttachment(sid(2), "att:1").then((x) => photo.equals(x), () => false));
 
     // Away: both sides change the same task and others; the server restarts.
+    step = "phone sync cancelled";
     b.cancel();
     const edit = async (d, i, e) => d.local.put({ ...(await d.local.get(sid(i))), e });
     await edit(pc, 1, "edited on the pc");
     await edit(phone, 1, "edited on the phone");
     await phone.local.put({ _id: sid(3), e: sealed() });
     await pc.local.remove(await pc.local.get(sid(2)));
+    step = "server stopping";
     await server.stop({ keepData: true });
+    step = "server down";
     await sleep(600);
     server = await start(dataDir);
+    step = "server restarted";
     b = live(phone);
     await until("back home, the phone's new task reaches the PC by itself", () => pc.local.get(sid(3)).then(() => true, () => false));
     await until("and the PC's deletion reaches the phone", () => phone.local.get(sid(2)).then(() => false, (e) => e.reason === "deleted"));
