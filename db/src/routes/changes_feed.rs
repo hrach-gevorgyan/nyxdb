@@ -26,6 +26,19 @@ pub(super) struct ChangesParams {
     filter: Option<String>,
     /// For `GET` with `filter=_doc_ids`: a JSON array of ids.
     doc_ids: Option<String>,
+    /// NyxDB's own: leaves out docs whose deletion is at or before this seq.
+    /// For a client that was empty when the db was at that seq: it never had
+    /// them, and on an old db they are most of the feed. Later deletions
+    /// are always sent. `CouchDB` ignores the parameter.
+    skip_deleted_to: Option<u64>,
+}
+
+/// What a feed's rows hold.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Rows {
+    /// `style=all_docs`: every leaf, not just the winner.
+    all_leaves: bool,
+    skip_deleted_to: u64,
 }
 
 fn bad_filter(reason: &'static str) -> ApiError {
@@ -100,16 +113,16 @@ async fn changes_with(state: AppState, db_name: String, params: ChangesParams, b
     let filter = doc_filter(&params, body)?;
     let db = state.db(&db_name)?;
     let since: u64 = params.since.as_deref().and_then(|s| s.parse().ok()).unwrap_or(0);
-    let style_all_docs = params.style.as_deref() == Some("all_docs");
+    let rows = Rows { all_leaves: params.style.as_deref() == Some("all_docs"), skip_deleted_to: params.skip_deleted_to.unwrap_or(0) };
 
     let heartbeat = heartbeat_of(&params);
     match params.feed.as_deref() {
-        Some("continuous") => blocking(|| changes_continuous(&state, &db_name, db, since, style_all_docs, heartbeat, filter)),
+        Some("continuous") => blocking(|| changes_continuous(&state, &db_name, db, since, rows, heartbeat, filter)),
         Some("longpoll") => {
             let feed = state.feeds.get_or_create(&db_name);
-            changes_longpoll(feed, db, since, style_all_docs, params.limit, params.timeout, heartbeat, filter).await
+            changes_longpoll(feed, db, since, rows, params.limit, params.timeout, heartbeat, filter).await
         }
-        _ => blocking(|| changes_normal(&db, since, style_all_docs, params.limit, &filter)),
+        _ => blocking(|| changes_normal(&db, since, rows, params.limit, &filter)),
     }
 }
 
@@ -127,10 +140,10 @@ pub(super) fn dedupe_latest(entries: Vec<(u64, String)>) -> Vec<(u64, String)> {
 }
 
 /// One `_changes` row for `doc_id`, or `None` if the doc is gone (its
-/// database was deleted under the feed). A tree that can't be read is an
+/// database was deleted under the feed) or a deletion to leave out. A tree that can't be read is an
 /// error, never a skipped row: skipping let the client's checkpoint pass a
 /// change it never received.
-pub(super) fn build_change_row(db: &Db, seq: u64, doc_id: &str, style_all_docs: bool) -> Result<Option<Value>, ApiError> {
+pub(super) fn build_change_row(db: &Db, seq: u64, doc_id: &str, rows: Rows) -> Result<Option<Value>, ApiError> {
     let tree = db.get_tree(doc_id).map_err(|err| {
         tracing::error!("_changes: cannot read doc {doc_id:?}: {err}");
         internal_error()
@@ -138,7 +151,10 @@ pub(super) fn build_change_row(db: &Db, seq: u64, doc_id: &str, style_all_docs: 
     let Some(tree) = tree else { return Ok(None) };
     let Some(winner) = tree.winner() else { return Ok(None) };
     let node = &tree.nodes[winner];
-    let changes: Vec<Value> = if style_all_docs {
+    if node.deleted && seq <= rows.skip_deleted_to {
+        return Ok(None);
+    }
+    let changes: Vec<Value> = if rows.all_leaves {
         tree.leaves().into_iter().map(|rev| json!({"rev": rev})).collect()
     } else {
         vec![json!({"rev": winner})]
@@ -150,13 +166,13 @@ pub(super) fn build_change_row(db: &Db, seq: u64, doc_id: &str, style_all_docs: 
     Ok(Some(row))
 }
 
-pub(super) fn changes_normal(db: &Db, since: u64, style_all_docs: bool, limit: Option<usize>, filter: &DocFilter) -> Result<Response, ApiError> {
-    Ok(Json(changes_body(db, since, style_all_docs, limit, filter)?).into_response())
+pub(super) fn changes_normal(db: &Db, since: u64, rows: Rows, limit: Option<usize>, filter: &DocFilter) -> Result<Response, ApiError> {
+    Ok(Json(changes_body(db, since, rows, limit, filter)?).into_response())
 }
 
 /// The normal-feed body. `last_seq` covers everything scanned, including
 /// changes the filter left out, so a filtered client's checkpoint moves on.
-pub(super) fn changes_body(db: &Db, since: u64, style_all_docs: bool, limit: Option<usize>, filter: &DocFilter) -> Result<Value, ApiError> {
+pub(super) fn changes_body(db: &Db, since: u64, rows: Rows, limit: Option<usize>, filter: &DocFilter) -> Result<Value, ApiError> {
     let entries = db.changes_since(since).map_err(server_error)?;
     // `last_seq` is the highest seq this scan actually covered (or
     // `since` if it found nothing) — never the db's current seq read
@@ -167,7 +183,7 @@ pub(super) fn changes_body(db: &Db, since: u64, style_all_docs: bool, limit: Opt
     let results: Vec<Value> = dedupe_latest(entries)
         .iter()
         .filter(|(_, id)| passes(filter, id))
-        .filter_map(|(seq, id)| build_change_row(db, *seq, id, style_all_docs).transpose())
+        .filter_map(|(seq, id)| build_change_row(db, *seq, id, rows).transpose())
         .take(limit.unwrap_or(usize::MAX))
         .collect::<Result<_, _>>()?;
     // With a `limit` that cut the feed short, the checkpoint must stop at
@@ -183,7 +199,7 @@ pub(super) async fn changes_longpoll(
     feed: ChangeFeed,
     db: Db,
     since: u64,
-    style_all_docs: bool,
+    rows: Rows,
     limit: Option<usize>,
     timeout_ms: Option<u64>,
     heartbeat: Option<Duration>,
@@ -197,7 +213,7 @@ pub(super) async fn changes_longpoll(
         loop {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             let woke = wait_for_change(&db, &feed, since, left, || {}).await;
-            let body = blocking(|| changes_body(&db, since, style_all_docs, limit, &filter))?;
+            let body = blocking(|| changes_body(&db, since, rows, limit, &filter))?;
             let empty = body["results"].as_array().is_some_and(Vec::is_empty);
             if !woke || !empty || filter.is_none() || left.is_zero() {
                 return Ok(Json(body).into_response());
@@ -216,7 +232,7 @@ pub(super) async fn changes_longpoll(
             let (db, feed, since) = state?;
             let mut next = since;
             if wait_for_change(&db, &feed, since, heartbeat, || {}).await {
-                match blocking(|| changes_body(&db, since, style_all_docs, limit, &filter)) {
+                match blocking(|| changes_body(&db, since, rows, limit, &filter)) {
                     Ok(body) if filter.is_none() || body["results"].as_array().is_some_and(|r| !r.is_empty()) => {
                         return Some((Ok::<_, std::io::Error>(Bytes::from(body.to_string())), None));
                     }
@@ -260,7 +276,7 @@ pub(super) struct ContinuousState {
     rx: tokio::sync::broadcast::Receiver<ChangeEvent>,
     queue: std::collections::VecDeque<(u64, String)>,
     last_seq: u64,
-    style_all_docs: bool,
+    rows: Rows,
     /// Write a newline after this much silence, so the client and any
     /// proxy keep an idle feed open.
     heartbeat: Option<Duration>,
@@ -272,7 +288,7 @@ pub(super) fn changes_continuous(
     db_name: &str,
     db: Db,
     since: u64,
-    style_all_docs: bool,
+    rows: Rows,
     heartbeat: Option<Duration>,
     filter: DocFilter,
 ) -> Result<Response, ApiError> {
@@ -283,7 +299,7 @@ pub(super) fn changes_continuous(
     let last_seq = entries.iter().map(|(seq, _)| *seq).max().unwrap_or(since);
     let queue = dedupe_latest(entries).into_iter().filter(|(_, id)| passes(&filter, id)).collect();
 
-    let initial = ContinuousState { db, rx, queue, last_seq, style_all_docs, heartbeat, filter };
+    let initial = ContinuousState { db, rx, queue, last_seq, rows, heartbeat, filter };
 
     // A plain broadcast subscription silently drops messages once a slow
     // receiver falls behind the channel's fixed capacity (`RecvError::
@@ -295,7 +311,7 @@ pub(super) fn changes_continuous(
     let stream = futures::stream::unfold(initial, |mut st| async move {
         loop {
             if let Some((seq, id)) = st.queue.pop_front() {
-                match blocking(|| build_change_row(&st.db, seq, &id, st.style_all_docs)) {
+                match blocking(|| build_change_row(&st.db, seq, &id, st.rows)) {
                     Ok(Some(row)) => {
                         st.last_seq = st.last_seq.max(seq);
                         return Some((Ok::<_, std::io::Error>(Bytes::from(format!("{row}\n"))), st));
@@ -323,7 +339,7 @@ pub(super) fn changes_continuous(
                         st.last_seq = event.seq;
                         continue;
                     }
-                    match blocking(|| build_change_row(&st.db, event.seq, &event.doc_id, st.style_all_docs)) {
+                    match blocking(|| build_change_row(&st.db, event.seq, &event.doc_id, st.rows)) {
                         Ok(Some(row)) => {
                             st.last_seq = event.seq;
                             return Some((Ok(Bytes::from(format!("{row}\n"))), st));
@@ -369,7 +385,7 @@ mod tests {
                 .unwrap();
         }
         db.docs.insert("a", &b"\xff\xff not a tree"[..]).unwrap();
-        assert!(changes_body(&db, 0, false, None, &None).is_err());
+        assert!(changes_body(&db, 0, Rows::default(), None, &None).is_err());
     }
 
     fn params(filter: Option<&str>, doc_ids: Option<&str>) -> ChangesParams {
@@ -382,6 +398,7 @@ mod tests {
             limit: None,
             filter: filter.map(String::from),
             doc_ids: doc_ids.map(String::from),
+            skip_deleted_to: None,
         }
     }
 
@@ -430,10 +447,40 @@ mod tests {
                 .unwrap();
         }
         let filter: DocFilter = Some(Arc::new(std::iter::once("b".to_string()).collect()));
-        let body = changes_body(&db, 0, false, None, &filter).unwrap();
+        let body = changes_body(&db, 0, Rows::default(), None, &filter).unwrap();
         assert_eq!(body["results"].as_array().unwrap().len(), 1);
         assert_eq!(body["results"][0]["id"], "b");
         assert_eq!(body["last_seq"], db.current_seq().unwrap());
+    }
+
+    /// Old deletions are left out, later ones never, and a limit counts only
+    /// the rows sent, so a short page still means the end.
+    #[test]
+    fn skip_deleted_to_leaves_out_only_deletions_up_to_that_seq() {
+        let att = crate::storage::TestDir::new();
+        let base = crate::kv::Store::temporary();
+        let db = Db::open(&base, &att.0, "s", &WriteLocks::default()).unwrap();
+        let feed = ChangeFeed::default();
+        let write = |id: &str, revs: &[&str], deleted: bool| {
+            let revs: Vec<String> = revs.iter().map(ToString::to_string).collect();
+            db.update_tree(id, &feed, |tree| tree.insert_revision_chain(&revs, deleted, json!({}))).unwrap();
+        };
+        for id in ["old", "kept", "late"] {
+            write(id, &["1-a"], false);
+        }
+        write("old", &["2-b", "1-a"], true);
+        let empty_at = db.current_seq().unwrap();
+        write("late", &["2-b", "1-a"], true);
+        let ids = |rows: Rows, limit| {
+            let body = changes_body(&db, 0, rows, limit, &None).unwrap();
+            let ids: Vec<String> = body["results"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_string()).collect();
+            (ids, body["last_seq"].as_u64().unwrap())
+        };
+        let skip = Rows { all_leaves: true, skip_deleted_to: empty_at };
+        let end = db.current_seq().unwrap();
+        assert_eq!(ids(skip, None), (vec!["kept".to_string(), "late".into()], end));
+        assert_eq!(ids(skip, Some(2)).0.len(), 2);
+        assert_eq!(ids(Rows::default(), None).0.len(), 3);
     }
 
     /// A write that lands after longpoll has checked storage (found
