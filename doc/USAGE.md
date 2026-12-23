@@ -512,12 +512,18 @@ curl -u user:pass -N "http://127.0.0.1:5984/mydb/_changes?feed=continuous&since=
 # one JSON line per change, streamed
 ```
 
-Not implemented: `filter`, `doc_ids`.
+- `filter=_doc_ids` — only the listed documents: `POST` with
+  `{"doc_ids": [...]}` in the body (what PouchDB sends for
+  `replicate.from(remote, {doc_ids})`), or `GET` with `doc_ids` as a JSON
+  array in the query. Works with every `feed`; `last_seq` still moves
+  past the changes it leaves out. Other filters (design-doc filters,
+  `_selector`, `_view`) are refused with a 400.
 
 ### Not implemented at all
 `_all_dbs`, `_ensure_full_commit`, `_session`, `_security`, Mango
-(`_find`), views, `_replicate`, clustering, compaction,
-`multipart/related` attachments. Dropped from scope, not planned —
+(`_find`), views, `_replicate`, clustering, compaction of old revision
+bodies (they are dropped on write; `_compact` only collects attachment
+files), `multipart/related` attachments. Dropped from scope, not planned —
 see `roadmap.md`.
 
 ## 5. How we know it works

@@ -62,6 +62,13 @@ async function main() {
       `exit ${badLevel.code}: ${badLevel.output.trim().slice(-200)}`
     );
 
+    const badAuth = await run({ NYXDB_DATA: path.join(tmp, "auth"), NYXDB_ADDR: addr, NYXDB_BASIC_AUTH: "sometimes" });
+    check(
+      "an invalid NYXDB_BASIC_AUTH exits 2 with one stderr line naming the setting, no panic",
+      badAuth.code === 2 && oneLine(badAuth.stderr) && /NYXDB_BASIC_AUTH/.test(badAuth.stderr) && !badAuth.listened && !panicked(badAuth.output),
+      `exit ${badAuth.code}; stderr ${JSON.stringify(badAuth.stderr.trim().slice(-200))}`
+    );
+
     const blocker = net.createServer().listen(PORT, "127.0.0.1");
     await new Promise((r) => blocker.once("listening", r));
     const taken = await run({ NYXDB_DATA: path.join(tmp, "b"), NYXDB_ADDR: addr });
