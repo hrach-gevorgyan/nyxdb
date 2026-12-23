@@ -8,7 +8,7 @@ latest release only; there are no backports.
 | Version | Supported |
 |---|---|
 | Latest `v0.2.x` | ✅ |
-| `v0.1.x` and older | ❌ — upgrade; start v0.2.0 on a v0.1.x store once to convert it |
+| `v0.1.x` and older | ❌ — upgrade; a v0.1.x store is converted automatically on the first start |
 
 ## Reporting a vulnerability
 
@@ -35,8 +35,12 @@ thank you for your patience and for reporting responsibly.
 
 ## Dependencies
 
-`cargo audit --deny warnings` runs in CI on every push. No advisory is
-accepted: anything it finds fails the build. `npm audit` covers the test clients.
+`cargo audit --deny warnings` runs in CI on every push. A few advisories
+are accepted, each with its reason, in [`.cargo/audit.toml`](.cargo/audit.toml):
+they all reach NyxDB only through `sled`, which is kept solely for the
+one-time import of stores written by v0.1.8 and earlier, reads only the
+user's own local files, and will be removed in a later version. Anything
+not listed there fails the build. `npm audit` covers the test clients.
 
 The project's own review of correctness, security and stability is in
 [doc/AUDIT.md](doc/AUDIT.md).

@@ -27,6 +27,8 @@ const SUITES = [
   "test/memory/run.js",
   "test/att_memory/run.js",
   "test/att_disk/run.js",
+  "test/migration/run.js",
+  "test/sled_upgrade/run.js",
   "test/blocking/run.js",
   "test/durability/run.js",
   "test/ops/run.js",
@@ -101,8 +103,32 @@ function runSuite(file, env) {
   });
 }
 
+/// A released binary, for the upgrade test (test/migration): built once
+/// from its tag into target/compat and reused after that.
+function oldBinary(tag) {
+  const exe = process.platform === "win32" ? "nyxdb.exe" : "nyxdb";
+  const out = path.join(REPO, "target", "compat", tag, exe);
+  if (fs.existsSync(out)) return out;
+  const src = path.join(REPO, "target", "compat", `src-${tag}`);
+  const git = (...args) => spawnSync("git", args, { cwd: REPO, encoding: "utf8" });
+  if (!fs.existsSync(src)) {
+    const added = git("worktree", "add", "--detach", src, tag);
+    if (added.status !== 0) throw new Error(`can't check out ${tag} (fetch the tags?): ${added.stderr}`);
+  }
+  const built = spawnSync("cargo", ["build", "--release", "--manifest-path", path.join(src, "db", "Cargo.toml"), "--target-dir", path.join(REPO, "target", "compat", "build")], {
+    cwd: REPO,
+    encoding: "utf8",
+  });
+  if (built.status !== 0) throw new Error(`building ${tag} failed: ${built.stderr.slice(-2000)}`);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.copyFileSync(path.join(REPO, "target", "compat", "build", "release", exe), out);
+  git("worktree", "remove", "--force", src);
+  return out;
+}
+
 async function suites(server) {
   const env = {
+    NYXDB_OLD_BIN: selected(SUITES).includes("test/migration/run.js") ? oldBinary("v0.1.7") : "",
     SERVER_URL: server.url,
     OUR_USER: "runall",
     OUR_PASSWORD: "runall-pass",
@@ -110,9 +136,14 @@ async function suites(server) {
     TEST_PASSWORD: "runall-pass",
   };
   const passes = [
-    ["", selected(SUITES), {}],
+    ["", selected(SUITES).filter((s) => !s.includes("sled_upgrade")), {}],
+    ["[from v0.1.8] ", selected(SUITES).filter((s) => s.includes("sled_upgrade")), { NYXDB_OLD_BIN: selected(SUITES).some((s) => s.includes("sled_upgrade")) ? oldBinary("v0.1.8") : "" }],
     ["[pouchdb 9] ", selected(POUCHDB_SUITES), { POUCHDB: "9" }],
   ];
+  // Offlog's users run v0.1.5: upgrade from it too.
+  if (selected(SUITES).includes("test/migration/run.js")) {
+    passes.push(["[from v0.1.5] ", ["test/migration/run.js"], { NYXDB_OLD_BIN: oldBinary("v0.1.5") }]);
+  }
   for (const [label, list, extra] of passes) {
     for (const file of list) {
       const started = Date.now();

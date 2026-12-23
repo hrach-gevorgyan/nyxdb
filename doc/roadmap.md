@@ -5,7 +5,7 @@ CouchDB that PouchDB and other replicating clients use, not a full CouchDB
 replacement. [USAGE.md](USAGE.md) lists what's implemented;
 [changelog.md](changelog.md) says how and why each piece came to be.
 
-## Where it stands (v0.3.0)
+## Where it stands (v0.3.1)
 
 - **Replication:** `db.sync()` / `replicate.to/from()` with PouchDB 8 and 9,
   `new_edits:false` pushes with real conflict detection, revision history on
@@ -15,17 +15,20 @@ replacement. [USAGE.md](USAGE.md) lists what's implemented;
   `DELETE`, attachments inline and standalone, stored once per content and
   swept when unused.
 - **Storage:** SQLite, every write on disk before the reply; stores from
-  v0.1.x (sled) need one start of v0.2.0 first.
+  v0.1.x (sled) are upgraded on the first start.
 - **Running it:** HTTP Basic auth or a signed login per device, opt-in CORS, request and connection
   limits, bounded memory, clean exit codes for a sidecar's supervisor,
   binaries for Windows and Linux, Docker.
 - **Verified by** about 40 HTTP and PouchDB suites in CI, including hard
-  kills mid-write, and resources over time;
+  kills mid-write, upgrades from earlier releases, and resources over time;
   a differential test against a real CouchDB; ported PouchDB cases; a
   security and stability audit ([AUDIT.md](AUDIT.md)).
 
 ## Next
 
+- **Remove sled**, but not soon: apps that bundle NyxDB skip versions, so
+  every release has to convert v0.1.x stores until the owner decides that
+  none are left; with it go the advisories accepted in `.cargo/audit.toml`.
 - **More platforms for the release binaries** (Linux and macOS on ARM).
 - **Group commit** for many clients writing single documents at once, if a
   real workload ever needs it ([BENCHMARKS.md](BENCHMARKS.md) explains the
@@ -54,3 +57,4 @@ a reverse proxy in front ([prod/README.md](../prod/README.md)).
 7. v0.2.0: SQLite instead of sled, current dependencies.
 8. v0.3.0: a login per device with signed requests, connection-flood
    protection, `_changes` by doc ids and `skip_deleted_to`; sled removed.
+9. v0.3.1: the import of v0.1.x stores put back; v0.3.0 dropped it too soon.

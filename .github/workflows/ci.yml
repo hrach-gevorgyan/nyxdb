@@ -66,7 +66,8 @@ jobs:
         with:
           tool: cargo-audit
 
-      # Warnings included. An accepted advisory needs its reason in
-      # .cargo/audit.toml.
+      # Known advisories that reach NyxDB only through sled (kept for the
+      # one-time import of old stores) are listed, with reasons, in
+      # .cargo/audit.toml. Anything else fails the build, warnings included.
       - name: cargo audit
         run: cargo audit --deny warnings

@@ -5,6 +5,21 @@
 > `COUCHDB_CLONE_*` env var prefix (now `NYXDB_*`) — left as an honest
 > historical record rather than rewritten.
 
+## v0.3.1
+
+**Stores from v0.1.x are converted on the first start again.** v0.3.0 took
+sled and the import out, two releases too soon: v0.2.0, the only version
+that converted, had been out for two weeks, and an app that bundles NyxDB
+can go from v0.1.x straight to the newest version. The import is back as it
+was in v0.2.0: copied into a new file, compared entry by entry, killed at any
+point it begins again, and the old store kept as `<data>/sled-backup`. A
+store v0.3.0 refused was left untouched, and converts too. Stores from
+v0.2.0 and v0.3.0 open as they are. With sled come back its dependencies and
+the advisories accepted for it in `.cargo/audit.toml`; nothing from the
+network reaches them.
+
+Everything else is as in v0.3.0.
+
 ## v0.3.0
 
 **Upgrading:** a store from v0.1.x (sled) must be started once with v0.2.0

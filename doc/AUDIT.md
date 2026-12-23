@@ -41,7 +41,10 @@ Phase 4.
 ### Safe — verified, no action needed
 - Dependencies (v0.2.0): `cargo audit` runs in CI with warnings denied.
   `bincode` is gone (replaced by `db/src/codec.rs`, same bytes). The
-  advisories that came through `sled` went with it, after v0.2.0. (At the first audit: no CVEs, three "unmaintained" warnings.)
+  remaining advisories (`zstd-safe` 4.x, `fxhash`, `instant`) all come
+  through `sled`, kept only to import v0.1.x stores from local files;
+  each is accepted with its reason in `.cargo/audit.toml` until sled is
+  removed. (At the first audit: no CVEs, three "unmaintained" warnings.)
 - No `panic!`/`unreachable!`/`todo!` anywhere in the source.
 - No shell execution anywhere. SQL (since v0.2.0, `db/src/kv.rs` only):
   every value is a bound parameter; table names are the only text put into

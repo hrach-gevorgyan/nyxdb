@@ -81,7 +81,7 @@ Check it's up:
 
 ```bash
 curl http://127.0.0.1:5984/
-# {"couchdb":"Welcome","uuid":"…","version":"0.3.0"}
+# {"couchdb":"Welcome","uuid":"…","version":"0.3.1"}
 ```
 
 Every route except `GET /` needs HTTP Basic auth. Without `NYXDB_USER` and
@@ -135,8 +135,8 @@ Moving an existing app off CouchDB? See [doc/MIGRATING.md](doc/MIGRATING.md).
 - **Safe to leave running.** Request and connection limits, idle timeouts,
   bounded memory, and a store that refuses to start rather than serve damaged
   data.
-- **Upgrades itself** from v0.2.0 on. A store from v0.1.x needs one start of
-  v0.2.0 first; NyxDB says so instead of starting empty.
+- **Upgrades itself.** Stores from older versions (including the sled-based
+  v0.1.x) are converted on the first start and verified entry by entry.
 
 ## Benchmarks
 
