@@ -16,9 +16,9 @@ Mango queries, no MapReduce views, no clustering.
 See [roadmap.md](roadmap.md) for what's done and [changelog.md](changelog.md)
 for why decisions were made.
 
-**Status** (v0.2.0): replication with PouchDB 8 and 9, conflicts, live
-changes, attachments, SQLite storage with automatic upgrades from older
-versions. Verified by about 40 suites in CI and a differential test against
+**Status** (v0.3.0): replication with PouchDB 8 and 9, conflicts, live
+changes, attachments, `_changes` filtered by doc ids, a signed login per
+device, SQLite storage (a v0.1.x store needs one start of v0.2.0 first). Verified by about 40 suites in CI and a differential test against
 a real CouchDB 3.5.2 — see §5.
 
 ## 2. Running it

@@ -5,7 +5,7 @@ CouchDB that PouchDB and other replicating clients use, not a full CouchDB
 replacement. [USAGE.md](USAGE.md) lists what's implemented;
 [changelog.md](changelog.md) says how and why each piece came to be.
 
-## Where it stands (v0.2.0)
+## Where it stands (v0.3.0)
 
 - **Replication:** `db.sync()` / `replicate.to/from()` with PouchDB 8 and 9,
   `new_edits:false` pushes with real conflict detection, revision history on
@@ -52,3 +52,5 @@ a reverse proxy in front ([prod/README.md](../prod/README.md)).
 6. v0.1.7 and v0.1.8: two review rounds of fixes for silent divergence,
    durability, growth and long-run resource use, each fix test-first.
 7. v0.2.0: SQLite instead of sled, current dependencies.
+8. v0.3.0: a login per device with signed requests, connection-flood
+   protection, `_changes` by doc ids and `skip_deleted_to`; sled removed.

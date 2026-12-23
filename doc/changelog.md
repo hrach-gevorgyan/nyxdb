@@ -5,7 +5,11 @@
 > `COUCHDB_CLONE_*` env var prefix (now `NYXDB_*`) — left as an honest
 > historical record rather than rewritten.
 
-## Unreleased
+## v0.3.0
+
+**Upgrading:** a store from v0.1.x (sled) must be started once with v0.2.0
+first; v0.3.0 no longer reads sled and exits 3 with a message saying so.
+Stores from v0.2.0 open as they are. That is why this is 0.3.0.
 
 **Connections without the password can't lock out your devices.** Opening
 `NYXDB_MAX_CONNECTIONS` (256) connections and sending nothing, or `GET /`

@@ -81,7 +81,7 @@ Check it's up:
 
 ```bash
 curl http://127.0.0.1:5984/
-# {"couchdb":"Welcome","uuid":"…","version":"0.2.0"}
+# {"couchdb":"Welcome","uuid":"…","version":"0.3.0"}
 ```
 
 Every route except `GET /` needs HTTP Basic auth. Without `NYXDB_USER` and
