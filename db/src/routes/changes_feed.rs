@@ -26,7 +26,7 @@ pub(super) struct ChangesParams {
     filter: Option<String>,
     /// For `GET` with `filter=_doc_ids`: a JSON array of ids.
     doc_ids: Option<String>,
-    /// NyxDB's own: leaves out docs whose deletion is at or before this seq.
+    /// `NyxDB`'s own: leaves out docs whose deletion is at or before this seq.
     /// For a client that was empty when the db was at that seq: it never had
     /// them, and on an old db they are most of the feed. Later deletions
     /// are always sent. `CouchDB` ignores the parameter.

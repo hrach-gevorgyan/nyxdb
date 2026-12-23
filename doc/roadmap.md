@@ -16,7 +16,7 @@ replacement. [USAGE.md](USAGE.md) lists what's implemented;
   swept when unused.
 - **Storage:** SQLite, every write on disk before the reply; stores from
   v0.1.x (sled) are upgraded on the first start.
-- **Running it:** HTTP Basic auth, opt-in CORS, request and connection
+- **Running it:** HTTP Basic auth or a signed login per device, opt-in CORS, request and connection
   limits, bounded memory, clean exit codes for a sidecar's supervisor,
   binaries for Windows and Linux, Docker.
 - **Verified by** about 40 HTTP and PouchDB suites in CI, including hard

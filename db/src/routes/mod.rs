@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod database;
+mod devices;
 mod documents;
 mod attachment;
 mod local;
@@ -26,6 +27,7 @@ mod replication;
 mod changes_feed;
 
 use database::*;
+use devices::*;
 use documents::*;
 use attachment::*;
 use local::*;
@@ -36,7 +38,11 @@ use changes_feed::*;
 pub struct AppState {
     pub root: Arc<crate::kv::Store>,
     pub feeds: ChangeFeedRegistry,
-    pub creds: Arc<crate::auth::Credentials>,
+    pub devices: Arc<crate::devices::Devices>,
+    /// Open connections: which devices are connected, and closing them.
+    pub registry: Arc<crate::server::Registry>,
+    /// Largest body a signed request may have (`NYXDB_MAX_BODY_BYTES`).
+    pub max_body_bytes: usize,
     /// Generated once at startup, stable for the process lifetime — real
     /// `CouchDB` returns the same uuid on every `GET /` for a given server,
     /// not a fresh one per request.
@@ -109,6 +115,8 @@ fn server_error(cause: impl std::fmt::Display) -> ApiError {
 pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/", get(server_info))
+        .route("/_devices", get(list_devices))
+        .route("/_devices/{id}", put(put_device).delete(delete_device))
         .route("/{db}", put(create_db).get(db_info).delete(delete_db))
         .route("/{db}/{id}", get(get_doc).put(put_doc).delete(delete_doc))
         .route("/{db}/{id}/{attname}", get(get_attachment).put(put_attachment).delete(delete_attachment))
@@ -170,6 +178,8 @@ async fn server_info(State(state): State<AppState>) -> Json<Value> {
         "couchdb": "Welcome",
         "version": env!("CARGO_PKG_VERSION"),
         "uuid": &*state.server_uuid,
+        // What a client may use beyond `CouchDB`'s protocol.
+        "features": ["signed_requests", "skip_deleted_to"],
     }))
 }
 

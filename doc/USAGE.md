@@ -55,6 +55,7 @@ curl -u admin:<password> -X PUT http://127.0.0.1:5984/mydb     # needs auth
 | `NYXDB_DATA` | `./data` | data directory (also holds `credentials.json`) |
 | `NYXDB_USER` | generated | admin username |
 | `NYXDB_PASSWORD` | generated | admin password (set together with the username above) |
+| `NYXDB_BASIC_AUTH` | `all` | `local` = the username and password are accepted only from this computer; everyone else signs as a device. Behind a reverse proxy on this computer everything counts as local |
 | `NYXDB_CORS_ORIGINS` | unset (CORS off) | comma-separated allowed origins, no wildcard |
 | `NYXDB_CACHE_MB` | `32` | SQLite's page cache for writing; each read connection (at most 8 kept) has half of it |
 | `NYXDB_COMPRESSION_LEVEL` | unset | no longer used; still must be 1–22 if set |
@@ -64,7 +65,7 @@ curl -u admin:<password> -X PUT http://127.0.0.1:5984/mydb     # needs auth
 | `NYXDB_MAX_CONCURRENT_REQUESTS` | `512` | requests in progress at once; more wait for a slot. Authenticated `GET …/_changes` is exempt (from this and the request timeout) |
 | `NYXDB_HEADER_TIMEOUT_SECS` | `30` | a request's headers must arrive in full within this, counted from connecting (or from the first byte of a later request on the same connection); else the connection is closed |
 | `NYXDB_IDLE_TIMEOUT_SECS` | `120` | a keep-alive connection with no request in progress and no traffic for this long is closed. A request in progress — including a longpoll or continuous feed, heartbeat or not — is never cut |
-| `NYXDB_MAX_CONNECTIONS` | `256` | open connections at once; more are closed as soon as they connect. Accepted connections also get TCP keepalive (probes after 60 s of silence), so a vanished client is noticed |
+| `NYXDB_MAX_CONNECTIONS` | `256` | open connections at once. One more takes the place of the oldest that never authenticated; if all have, it is closed. Accepted connections also get TCP keepalive (probes after 60 s of silence), so a vanished client is noticed |
 | `RUST_LOG` | `info` | log filter; `info,tower_http=debug` logs every request and its status and latency |
 
 Source: `db/src/main.rs`, `db/src/auth.rs`.
@@ -109,8 +110,47 @@ Server info. No auth needed.
 
 ```bash
 curl http://127.0.0.1:5984/
-# {"couchdb":"Welcome","version":"0.1.0","uuid":"<random>"}
+# {"couchdb":"Welcome","version":"0.1.0","uuid":"<random>","features":["signed_requests","skip_deleted_to"]}
 ```
+
+`features` is NyxDB's own: check it before using what CouchDB doesn't have.
+
+### Devices and signed requests
+Basic auth sends the password with every request. A device login is a key
+that is never sent. `/_devices` takes the admin password and only answers on
+this computer, because the reply to a `PUT` holds the key: hand it to the
+device in a way of your own that others can't read (a QR code, an encrypted
+message).
+
+```bash
+curl -u user:pass -X PUT -d '{"name":"My phone"}' http://127.0.0.1:5984/_devices/phone
+# {"ok":true,"id":"phone","key":"<base64, 32 bytes>"}   (again: a new key, the old one ends)
+
+curl -u user:pass http://127.0.0.1:5984/_devices
+# {"devices":[{"id":"phone","name":"My phone","created_at":<ms>,"last_seen":<ms or null>,"connected":true}]}
+
+curl -u user:pass -X DELETE http://127.0.0.1:5984/_devices/phone
+# {"ok":true}   its key stops working and its connections close at once
+```
+
+A device id is 1–64 letters, digits, `-` and `_`. `last_seen` is up to 5
+minutes behind. The device signs each request:
+
+```
+Authorization: NyxDB-HMAC id=phone,ts=<ms since 1970>,nonce=<16–64 random characters>,body=<hex SHA-256 of the body>,sig=<base64>
+
+sig = HMAC-SHA256(key, "NyxDB-HMAC\n<METHOD>\n<path and query, exactly as sent>\n<ts>\n<nonce>\n<body>")
+```
+
+`test/lib/signed.js` is a complete client in 40 lines of WebCrypto; pass it
+to PouchDB as `fetch`. A 401 says what to do, with the server's `time`:
+`clock` = more than 5 minutes off, or signed before the server started: sign
+again with that time. `replayed` = already used: sign again with a new nonce.
+`unauthorized` = no such device, or a wrong signature. Managing devices, and
+creating or deleting a database, is a 403.
+
+Signing protects the login, not the content: over plain HTTP documents can
+still be read unless the client encrypts them, and answers aren't signed.
 
 ### `PUT /{db}`
 Create a database. `412` if it already exists. Names follow CouchDB's
@@ -452,6 +492,11 @@ The "what changed" feed. Query params:
 - `feed=continuous` — streams newline-delimited JSON as changes happen.
 - `limit=N` — at most N rows (normal and longpoll); `last_seq` is then
   the last returned row's seq, so `since=<last_seq>` gets the next page.
+- `skip_deleted_to=N` — leave out documents whose deletion is at or before
+  seq N; later deletions are always sent. For a client that is completely
+  empty: read `update_seq` from `GET /{db}` first, and pass that same number
+  until its first replication is complete. Never for one that already has
+  documents: it would miss their deletion. CouchDB ignores the parameter.
 - `heartbeat=<ms>` (or `true` for 60000) — while waiting, write a
   newline every `heartbeat` ms so the client and any proxy keep the
   connection open. On longpoll, as in CouchDB, a heartbeat overrides
@@ -479,11 +524,13 @@ see `roadmap.md`.
 
 | Method | Checks | Where |
 |---|---|---|
-| Unit tests (52) | Winner-picking, conflicts, deletion/recreation, `_revs_diff`, ancestry walk, pruning/stemming, first-write `_changes` visibility, seq-index migration, persisted server id, longpoll race, unreadable docs in `_changes`, attachment sweep (conflict leaves, a write in progress, the age rule), interrupted attachment migration, doc counts and winners index, connection expiry, SO_KEEPALIVE, `_changes` exemption, legacy digests, the SQLite layer (paging, all-or-nothing writes, reopening, ids never reused) | `db/src/**/*.rs` |
+| Unit tests (59) | Winner-picking, conflicts, deletion/recreation, `_revs_diff`, ancestry walk, pruning/stemming, first-write `_changes` visibility, seq-index migration, persisted server id, longpoll race, unreadable docs in `_changes`, attachment sweep (conflict leaves, a write in progress, the age rule), interrupted attachment migration, doc counts and winners index, connection expiry, SO_KEEPALIVE, `_changes` exemption, legacy digests, the SQLite layer (paging, all-or-nothing writes, reopening, ids never reused) | `db/src/**/*.rs` |
 | Real PouchDB client, on 8.0.1 and 9.x | One-shot and `live:true` two-device sync; edits and deletions of already-synced docs stay conflict-free; batches over 100 docs and near the body limit; checkpoint resume across a restart | `test/integration/` (`POUCHDB=9` for 9.x) |
 | Revision history | `_bulk_get` `revs`/`latest`; `GET` `revs`/`revs_info`/`open_revs`/`rev`; long histories stay bounded | `test/revisions/` |
 | Concurrency | Concurrent writers to one doc keep every branch; `_changes` followers miss nothing under many writers | `test/concurrency/`, `test/changes_follow/` |
 | Durability and upgrades | Every acknowledged write survives a hard kill. Upgrades from the real v0.1.5, v0.1.7 and v0.1.8 binaries: the sled store is copied into SQLite while being killed again and again, attachments move to files, and restarts afterwards change nothing | `test/durability/`, `test/migration/`, `test/sled_upgrade/` |
+| Devices | Signed requests: changed, redirected, repeated or badly timed ones are refused; the key is never sent; a removed device is cut off at once | `test/devices/` |
+| Offlog | Two devices and a new phone, the way Offlog syncs | `test/offlog/` |
 | Feeds | longpoll/continuous `heartbeat` and `timeout` | `test/feeds/` |
 | HTTP surface | Database creation and names; `_deleted`, `DELETE`, `_local` revs; `_all_docs`, `_design/…`, db info, `_changes?limit` | `test/databases/`, `test/write_semantics/`, `test/read_surface/` |
 | Operations | Clean startup failures, including damaged stores and credentials; bounded memory; no stalls under heavy scans; request timeout, concurrency limit, tracing, CORS max-age | `test/startup/`, `test/memory/`, `test/blocking/`, `test/ops/` |

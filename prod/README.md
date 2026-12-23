@@ -91,6 +91,7 @@ internet-facing server, add one in the proxy.
 
 ## Backups
 
+The data folder also holds the devices' keys: keep backups of it private.
 Everything is in the data folder (`NYXDB_DATA`): `nyxdb.sqlite` (plus its
 `-wal` file while running), the `att/` folder of attachment files, and
 `credentials.json` if the password was generated. The simplest consistent

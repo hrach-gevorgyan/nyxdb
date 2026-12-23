@@ -127,11 +127,22 @@ async fn main() {
     // database); a file younger than the grace period is never swept, as
     // its revision may not be committed yet. Tests shorten it.
     let attachment_grace = std::time::Duration::from_secs(env_number("NYXDB_ATTACHMENT_GRACE_SECS", 3600));
-    let creds = Arc::new(creds);
+    // Once every device has its own login, the shared password needn't work
+    // from the network any more.
+    let basic_local_only = match std::env::var("NYXDB_BASIC_AUTH").as_deref() {
+        Err(_) | Ok("all") => false,
+        Ok("local") => true,
+        Ok(other) => fail(EXIT_CONFIG, &format!("NYXDB_BASIC_AUTH must be all or local, got {other:?}")),
+    };
+    let devices = nyxdb::devices::Devices::load(&root).unwrap_or_else(|e| fail(EXIT_DATA, &format!("can't read the devices in {data_dir:?}: {e}")));
+    let logins = nyxdb::auth::Logins { creds: Arc::new(creds), devices: Arc::new(devices), basic_local_only };
+    let registry = Arc::new(nyxdb::server::Registry::default());
     let state = AppState {
         root,
         feeds: ChangeFeedRegistry::default(),
-        creds: creds.clone(),
+        devices: logins.devices.clone(),
+        registry: registry.clone(),
+        max_body_bytes,
         server_uuid: Arc::from(server_uuid),
         locks: nyxdb::storage::WriteLocks::default(),
         att_root: Arc::new(Path::new(&data_dir).join("att")),
@@ -152,9 +163,8 @@ async fn main() {
         timeout: (timeout_secs > 0).then(|| std::time::Duration::from_secs(timeout_secs)),
         slots: Arc::new(tokio::sync::Semaphore::new(usize::try_from(slots).unwrap_or(usize::MAX))),
         activity,
-        creds: creds.clone(),
     };
-    let mut app = app.layer(axum::middleware::from_fn_with_state(limits, nyxdb::limits::limit_requests)).layer(TraceLayer::new_for_http());
+    let mut app = app.layer(axum::middleware::from_fn_with_state(limits, nyxdb::limits::limit_requests)).layer(axum::middleware::from_fn_with_state(logins, nyxdb::auth::identify)).layer(TraceLayer::new_for_http());
     // CORS must wrap auth (outermost), not the other way round: tower_http's
     // CorsLayer answers OPTIONS preflight requests itself, and a preflight
     // never carries credentials — if auth ran first, every preflight would
@@ -195,7 +205,7 @@ async fn main() {
     // on their own, so instead of waiting on them indefinitely, flush as
     // soon as the signal arrives and give connections a short grace period.
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
-    let server = tokio::spawn(nyxdb::server::serve(listener, app, creds, connection_limits, async {
+    let server = tokio::spawn(nyxdb::server::serve(listener, app, registry, connection_limits, async {
         let _ = stop_rx.await;
     }));
     shutdown_signal().await;

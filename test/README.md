@@ -64,8 +64,12 @@ Shared helpers (config, `check`/`finish`, `spawnServer`) are in
   `_bulk_docs` (app writes and replication push) must take under 400 ms.
 - `blocking/` — `GET /` stays fast while many full `_changes` scans run.
 - `connections/` — own server (port 8286) with short connection limits:
-  header and idle timeouts, the connection cap, and live feeds outliving
-  both timeouts.
+  header and idle timeouts, the connection cap (one without the password
+  makes room), and live feeds outliving both timeouts.
+- `devices/` — own server (port 8293): a login per device, signed requests,
+  and every way to misuse a recorded one.
+- `offlog/` — own server (port 8296): PouchDB 9 used the way Offlog uses it.
+  If it fails, a change here would break Offlog's sync.
 
 ## Operations
 

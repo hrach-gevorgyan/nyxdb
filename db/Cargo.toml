@@ -27,6 +27,7 @@ base64 = "0.23"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }
+hmac = "0.13"
 
 
 # Pedantic clippy is on; the lints below are off because they add noise to

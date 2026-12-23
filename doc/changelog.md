@@ -7,6 +7,34 @@
 
 ## Unreleased
 
+**Connections without the password can't lock out your devices.** Opening
+`NYXDB_MAX_CONNECTIONS` (256) connections and sending nothing, or `GET /`
+every 25 s, needed no password and kept every device out for as long as it
+went on. At the cap, a newcomer now takes the place of the oldest connection
+that never authenticated, from the address holding the most of them. An
+authenticated connection is never closed for this. Tested under a nonstop
+flood of ~1,800 connections a second from 40 addresses: every request with
+the password got through.
+
+**A login per device, with signed requests.** `/_devices` gives each device
+its own key. It signs its requests with it (HMAC-SHA256) and never sends it,
+so nobody on the same Wi-Fi can read, change or repeat a login. Removing a
+device ends its login and its open connections at once; the others notice
+nothing. A device can't manage devices, or create or delete databases. Basic
+auth works as before; `NYXDB_BASIC_AUTH=local` limits the password to the
+server's own computer once every device has a login. See
+[USAGE.md](USAGE.md#devices-and-signed-requests) and `test/devices/`.
+
+**`_changes?skip_deleted_to=N`** leaves out documents deleted at or before
+seq N. A client that starts empty never needs them, and on an old database
+they are most of the feed. Later deletions are always sent.
+
+**A test that uses NyxDB the way Offlog does** (`test/offlog/`): sealed
+documents and photos, signed logins, a phone that leaves and comes back, and
+a new phone paired with an old database.
+
+`GET /` lists these as `"features": ["signed_requests", "skip_deleted_to"]`.
+
 **`_changes` filtered by doc ids.** `POST /{db}/_changes?filter=_doc_ids`
 with `{"doc_ids": [...]}` (what PouchDB sends for
 `replicate.from(remote, {doc_ids})`) used to get a 405, so filtered

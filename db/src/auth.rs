@@ -1,11 +1,14 @@
-//! HTTP Basic auth. Never ship "admin party" (no auth) as
+//! HTTP Basic auth, and who a request comes from (a password or a device's
+//! signature, `crate::devices`). Never ship "admin party" (no auth) as
 //! a default — `CouchDB` itself does this out of the box and it's a
 //! well-known footgun.
 
+use crate::devices::{Devices, Refused};
 use crate::routes::AppState;
+use crate::server::{Conn, Target};
 use axum::{
     extract::{Request, State},
-    http::{header, StatusCode},
+    http::{header, Method, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
     Json,
@@ -15,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Credentials {
@@ -94,19 +98,99 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
+/// Who a request comes from, as an extension `identify` adds.
+#[derive(Clone, Debug)]
+pub enum Who {
+    /// The username and password.
+    Admin,
+    /// A device's signature (`crate::devices`), which covers a body with
+    /// this SHA-256.
+    Device { body: String },
+}
+
+/// What `identify` checks requests against.
+#[derive(Clone)]
+pub struct Logins {
+    pub creds: Arc<Credentials>,
+    pub devices: Arc<Devices>,
+    /// The password counts only from this computer (`NYXDB_BASIC_AUTH=local`).
+    pub basic_local_only: bool,
+}
+
+/// Works out who is asking, once, before every limit; refusing is left to
+/// `require_auth`.
+pub async fn identify(State(logins): State<Logins>, mut request: Request, next: Next) -> Response {
+    let conn = request.extensions().get::<Arc<Conn>>().cloned();
+    let value = request.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    if value.starts_with(crate::devices::SCHEME) {
+        let target = request.extensions().get::<Target>().map_or("", |t| t.0.as_str());
+        // Block_in_place: this may store when the device was last seen.
+        let checked = tokio::task::block_in_place(|| logins.devices.check(value, request.method().as_str(), target, crate::devices::now_ms()));
+        match checked {
+            Ok(signed) => {
+                if let Some(conn) = &conn {
+                    conn.trust(Some(&signed.device));
+                }
+                if logins.devices.still_valid(&signed) {
+                    request.extensions_mut().insert(Who::Device { body: signed.body });
+                }
+            }
+            Err(why) => {
+                request.extensions_mut().insert(Arc::new(why));
+            }
+        }
+    } else if is_authorized(request.headers(), &logins.creds) && (!logins.basic_local_only || conn.as_ref().is_some_and(|c| c.peer.is_loopback())) {
+        if let Some(conn) = &conn {
+            conn.trust(None);
+        }
+        request.extensions_mut().insert(Who::Admin);
+    }
+    next.run(request).await
+}
+
 /// `GET /` (server identification) is exempt — real `CouchDB` serves this
 /// unauthenticated too, since clients probe it for feature detection
 /// before they necessarily have credentials for a specific db.
 pub async fn require_auth(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    if request.uri().path() == "/" {
+    let path = request.uri().path();
+    if path == "/" {
         return next.run(request).await;
     }
-
-    if is_authorized(request.headers(), &state.creds) {
-        next.run(request).await
-    } else {
-        unauthorized()
+    let Some(who) = request.extensions().get::<Who>().cloned() else {
+        return match request.extensions().get::<Arc<Refused>>().map(AsRef::as_ref) {
+            Some(Refused::Clock) => refuse(StatusCode::UNAUTHORIZED, "clock", "The device's clock is off; sign again with this time."),
+            Some(Refused::Replayed) => refuse(StatusCode::UNAUTHORIZED, "replayed", "This signature was already used; sign again."),
+            _ => unauthorized(),
+        };
+    };
+    let manages_devices = path == "/_devices" || path.starts_with("/_devices/");
+    match who {
+        Who::Admin => {
+            if manages_devices && !request.extensions().get::<Arc<Conn>>().is_some_and(|c| c.peer.is_loopback()) {
+                return refuse(StatusCode::FORBIDDEN, "forbidden", "Devices are managed only from the server's own computer.");
+            }
+            next.run(request).await
+        }
+        Who::Device { body: expected } => {
+            let whole_db = !path.trim_matches('/').contains('/') && matches!(*request.method(), Method::PUT | Method::DELETE);
+            if manages_devices || whole_db {
+                return refuse(StatusCode::FORBIDDEN, "forbidden", "A device can't manage devices or databases.");
+            }
+            let (parts, body) = request.into_parts();
+            let Ok(bytes) = axum::body::to_bytes(body, state.max_body_bytes).await else {
+                return refuse(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "the request body is too large or was cut off");
+            };
+            if tokio::task::block_in_place(|| crate::devices::sha256_hex(&bytes)) != expected {
+                return refuse(StatusCode::UNAUTHORIZED, "unauthorized", "The body is not the one that was signed.");
+            }
+            next.run(Request::from_parts(parts, axum::body::Body::from(bytes))).await
+        }
     }
+}
+
+/// `time` lets a client with a wrong clock sign again.
+fn refuse(status: StatusCode, error: &str, reason: &str) -> Response {
+    (status, Json(json!({"error": error, "reason": reason, "time": crate::devices::now_ms()}))).into_response()
 }
 
 /// Whether `headers` carry HTTP Basic credentials matching `creds`.

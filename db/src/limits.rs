@@ -12,18 +12,16 @@ pub struct Limits {
     pub slots: std::sync::Arc<tokio::sync::Semaphore>,
     /// Records each request, so background sweeps can wait for idle time.
     pub activity: std::sync::Arc<crate::maintenance::Activity>,
-    /// To grant the `_changes` exemption only to authenticated requests.
-    pub creds: std::sync::Arc<crate::auth::Credentials>,
 }
 
 /// Whether `request` may skip the request timeout and slot limit: only an
 /// authenticated GET or POST (`filter=_doc_ids`) of a `_changes` feed.
 /// Before v0.1.8 the path alone decided, so an unauthenticated request
 /// named `.../_changes` did too.
-pub fn exempt(request: &axum::extract::Request, creds: &crate::auth::Credentials) -> bool {
+pub fn exempt(request: &axum::extract::Request) -> bool {
     matches!(*request.method(), axum::http::Method::GET | axum::http::Method::POST)
         && request.uri().path().ends_with("/_changes")
-        && crate::auth::is_authorized(request.headers(), creds)
+        && request.extensions().get::<crate::auth::Who>().is_some()
 }
 
 pub async fn limit_requests(
@@ -33,7 +31,7 @@ pub async fn limit_requests(
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     limits.activity.touch();
-    if exempt(&request, &limits.creds) {
+    if exempt(&request) {
         return next.run(request).await;
     }
     let _slot = limits.slots.acquire().await;
@@ -51,14 +49,14 @@ pub async fn limit_requests(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::Credentials;
+    use crate::auth::Who;
 
-    fn request(method: &str, path: &str, auth: Option<&str>) -> axum::extract::Request {
-        let mut builder = axum::http::Request::builder().method(method).uri(path);
-        if let Some(auth) = auth {
-            builder = builder.header("Authorization", auth);
+    fn request(method: &str, path: &str, who: Option<Who>) -> axum::extract::Request {
+        let mut request = axum::http::Request::builder().method(method).uri(path).body(axum::body::Body::empty()).unwrap();
+        if let Some(who) = who {
+            request.extensions_mut().insert(who);
         }
-        builder.body(axum::body::Body::empty()).unwrap()
+        request
     }
 
     /// Only an authenticated GET or POST of a feed may skip the request timeout
@@ -66,15 +64,11 @@ mod tests {
     /// `/_changes` did, authenticated or not.
     #[test]
     fn only_authenticated_changes_gets_are_exempt() {
-        let creds = Credentials { username: "u".into(), password: "p".into() };
-        let good = "Basic dTpw"; // u:p
-        let bad = "Basic dTp4"; // u:x
-        assert!(exempt(&request("GET", "/db/_changes", Some(good)), &creds));
-        assert!(!exempt(&request("GET", "/db/_changes", None), &creds), "unauthenticated");
-        assert!(!exempt(&request("GET", "/db/_changes", Some(bad)), &creds), "wrong password");
-        assert!(exempt(&request("POST", "/db/_changes", Some(good)), &creds), "filtered feed");
-        assert!(!exempt(&request("POST", "/db/_changes", None), &creds), "unauthenticated POST");
-        assert!(!exempt(&request("PUT", "/db/_changes", Some(good)), &creds), "not GET or POST");
-        assert!(!exempt(&request("GET", "/db/doc", Some(good)), &creds), "not a feed");
+        assert!(exempt(&request("GET", "/db/_changes", Some(Who::Admin))));
+        assert!(!exempt(&request("GET", "/db/_changes", None)), "unauthenticated, or a wrong password");
+        assert!(exempt(&request("POST", "/db/_changes", Some(Who::Admin))), "filtered feed");
+        assert!(!exempt(&request("POST", "/db/_changes", None)), "unauthenticated POST");
+        assert!(!exempt(&request("PUT", "/db/_changes", Some(Who::Admin))), "not GET or POST");
+        assert!(!exempt(&request("GET", "/db/doc", Some(Who::Admin))), "not a feed");
     }
 }

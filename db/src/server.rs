@@ -49,23 +49,47 @@ pub struct ConnectionLimits {
 /// server is at its cap. A connection that has sent the
 /// password once is never closed for another.
 #[derive(Default)]
-struct Registry {
+pub struct Registry {
     next_id: AtomicU64,
-    open: Mutex<HashMap<u64, Entry>>,
+    open: Mutex<HashMap<u64, Arc<Conn>>>,
 }
 
-struct Entry {
-    ip: IpAddr,
-    trusted: Arc<AtomicBool>,
-    evict: Arc<tokio::sync::Notify>,
+/// One connection, also given to each of its requests as an extension.
+pub struct Conn {
+    pub peer: IpAddr,
+    trusted: AtomicBool,
+    /// The device its last request was signed by.
+    device: Mutex<Option<String>>,
+    close: tokio::sync::Notify,
 }
+
+impl Conn {
+    pub fn new(peer: IpAddr) -> Self {
+        // An IPv4 client on a dual-stack socket is the same device.
+        Self { peer: peer.to_canonical(), trusted: AtomicBool::new(false), device: Mutex::default(), close: tokio::sync::Notify::new() }
+    }
+
+    /// A request on it carried the password, or a device's signature.
+    pub fn trust(&self, device: Option<&str>) {
+        self.trusted.store(true, Ordering::Release);
+        *self.device.lock().unwrap_or_else(PoisonError::into_inner) = device.map(String::from);
+    }
+
+    fn is_device(&self, id: &str) -> bool {
+        self.device.lock().unwrap_or_else(PoisonError::into_inner).as_deref() == Some(id)
+    }
+}
+
+/// The request's target as it arrived: signatures cover it, and layers may
+/// rewrite the one in the request (a trailing slash).
+#[derive(Clone)]
+pub struct Target(pub String);
 
 /// One connection's place, given back on drop.
 struct Place {
     registry: Arc<Registry>,
     id: u64,
-    trusted: Arc<AtomicBool>,
-    evicted: Arc<tokio::sync::Notify>,
+    conn: Arc<Conn>,
 }
 
 impl Drop for Place {
@@ -78,24 +102,33 @@ impl Registry {
     /// A place for a connection from `ip`; None when all are in use by
     /// connections that sent the password.
     fn take(self: &Arc<Self>, ip: IpAddr, max: usize) -> Option<Place> {
-        // An IPv4 client on a dual-stack socket is the same device.
-        let ip = ip.to_canonical();
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         if open.len() >= max {
             // The oldest from the address holding the most of them, so a flood
             // pushes out its own, not a device that has just connected.
             let mut lent: HashMap<IpAddr, (usize, u64)> = HashMap::new();
             for (id, e) in open.iter().filter(|(_, e)| !e.trusted.load(Ordering::Acquire)) {
-                let of = lent.entry(e.ip).or_insert((0, *id));
+                let of = lent.entry(e.peer).or_insert((0, *id));
                 *of = (of.0 + 1, of.1.min(*id));
             }
             let (_, id) = lent.into_values().max_by_key(|(n, id)| (*n, std::cmp::Reverse(*id)))?;
-            open.remove(&id)?.evict.notify_one();
+            open.remove(&id)?.close.notify_one();
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let (trusted, evicted) = (Arc::new(AtomicBool::new(false)), Arc::new(tokio::sync::Notify::new()));
-        open.insert(id, Entry { ip, trusted: trusted.clone(), evict: evicted.clone() });
-        Some(Place { registry: self.clone(), id, trusted, evicted })
+        let conn = Arc::new(Conn::new(ip));
+        open.insert(id, conn.clone());
+        Some(Place { registry: self.clone(), id, conn })
+    }
+
+    pub fn is_connected(&self, device: &str) -> bool {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner).values().any(|c| c.is_device(device))
+    }
+
+    /// Closes a device's connections, requests in progress included.
+    pub fn close_device(&self, device: &str) {
+        for conn in self.open.lock().unwrap_or_else(PoisonError::into_inner).values().filter(|c| c.is_device(device)) {
+            conn.close.notify_one();
+        }
     }
 }
 
@@ -236,12 +269,11 @@ fn set_keepalive(stream: &TcpStream) -> io::Result<()> {
 
 /// Serves `app` on `listener` until `shutdown` resolves, then lets open
 /// connections finish their current request (the caller bounds how long).
-pub async fn serve<S>(listener: TcpListener, app: S, creds: Arc<crate::auth::Credentials>, limits: ConnectionLimits, shutdown: impl Future<Output = ()>) -> io::Result<()>
+pub async fn serve<S>(listener: TcpListener, app: S, registry: Arc<Registry>, limits: ConnectionLimits, shutdown: impl Future<Output = ()>) -> io::Result<()>
 where
     S: Service<axum::extract::Request, Response = axum::response::Response, Error = Infallible> + Clone + Send + 'static,
     S::Future: Send,
 {
-    let registry = Arc::new(Registry::default());
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     tokio::pin!(shutdown);
     loop {
@@ -268,18 +300,17 @@ where
             tracing::warn!("can't enable TCP keepalive for {peer}: {e}");
         }
         let app = app.clone();
-        let creds = creds.clone();
         let mut stop = stop_rx.clone();
         tokio::spawn(async move {
-            let trusted = place.trusted.clone();
+            let of = place.conn.clone();
             let state = Arc::new(ConnState::new());
             let io = TokioIo::new(TrackedIo { inner: stream, state: state.clone() });
             let svc_state = state.clone();
-            let service = hyper::service::service_fn(move |request: hyper::Request<Incoming>| {
+            let service = hyper::service::service_fn(move |mut request: hyper::Request<Incoming>| {
                 svc_state.request_started();
-                if !trusted.load(Ordering::Acquire) && crate::auth::is_authorized(request.headers(), &creds) {
-                    trusted.store(true, Ordering::Release);
-                }
+                let target = Target(request.uri().path_and_query().map_or_else(String::new, ToString::to_string));
+                request.extensions_mut().insert(target);
+                request.extensions_mut().insert(of.clone());
                 let in_flight = InFlight(svc_state.clone());
                 let mut app = app.clone();
                 async move {
@@ -304,8 +335,8 @@ where
                             break; // dropping `conn` closes the socket
                         }
                     }
-                    () = place.evicted.notified() => {
-                        tracing::debug!("closing connection from {peer}: never authenticated, and its place was needed");
+                    () = place.conn.close.notified() => {
+                        tracing::debug!("closing connection from {peer}: its place was needed, or its device was removed");
                         break;
                     }
                     _ = stop.changed() => conn.as_mut().graceful_shutdown(),
@@ -325,13 +356,13 @@ mod tests {
     fn a_connection_without_the_password_makes_room_and_one_with_it_never_does() {
         let registry = Arc::new(Registry::default());
         let ip = |n: u8| IpAddr::from([10, 0, 0, n]);
-        let count = |n: u8| registry.open.lock().unwrap().values().filter(|e| e.ip == ip(n)).count();
+        let count = |n: u8| registry.open.lock().unwrap().values().filter(|c| c.peer == ip(n)).count();
         let total = || registry.open.lock().unwrap().len();
 
         let flood: Vec<_> = (0..10).map(|_| registry.take(ip(1), 6).unwrap()).collect();
         assert_eq!(count(1), 6, "one address can fill an empty server");
         let phone = registry.take(ip(2), 6).unwrap();
-        phone.trusted.store(true, Ordering::Release);
+        phone.conn.trust(None);
         // Just connected, password still on its way: outlives a flood from
         // two addresses that hold more each.
         let pc = registry.take(ip(3), 6).unwrap();
@@ -340,7 +371,7 @@ mod tests {
         assert_eq!(total(), 6);
 
         for e in registry.open.lock().unwrap().values() {
-            e.trusted.store(true, Ordering::Release);
+            e.trust(None);
         }
         assert!(registry.take(ip(5), 6).is_none(), "all authenticated: only now is a newcomer refused");
 

@@ -33,6 +33,7 @@ const SUITES = [
   "test/durability/run.js",
   "test/ops/run.js",
   "test/connections/run.js",
+  "test/devices/run.js",
   "test/databases/run.js",
   "test/write_semantics/run.js",
   "test/read_surface/run.js",
@@ -52,6 +53,7 @@ const SUITES = [
   "test/integration/checkpoint_resume.js",
   "test/integration/large_batches.js",
   "test/integration/doc_ids.js",
+  "test/offlog/run.js",
 ];
 // Suites that drive a real PouchDB client: run again on 9.x.
 const POUCHDB_SUITES = SUITES.filter((s) => s.startsWith("test/integration/") || s === "test/attachments/run.js" || s === "test/write_semantics/run.js");

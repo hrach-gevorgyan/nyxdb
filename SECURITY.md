@@ -53,6 +53,10 @@ The project's own review of correctness, security and stability is in
   [prod/README.md](prod/README.md). Running it on the open internet without
   TLS is a configuration problem rather than a vulnerability — but if you
   think the guidance itself has a gap, please report that too.
+- **Give each device its own login** where the client supports it: its key
+  is never sent, and a lost device can be cut off alone. Then set
+  `NYXDB_BASIC_AUTH=local`, so the password no longer works from the network
+  (see [doc/USAGE.md](doc/USAGE.md#devices-and-signed-requests)).
 - **Credentials:** set `NYXDB_USER`/`NYXDB_PASSWORD`, or let NyxDB generate
   a password into `<data>/credentials.json` (created with owner-only
   permissions on Unix). Keep that file out of version control.
