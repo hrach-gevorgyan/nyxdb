@@ -33,7 +33,13 @@ they are most of the feed. Later deletions are always sent.
 documents and photos, signed logins, a phone that leaves and comes back, and
 a new phone paired with an old database.
 
-`GET /` lists these as `"features": ["signed_requests", "skip_deleted_to"]`.
+**sled is gone, and with it the import of old stores.** A store from v0.1.8
+or earlier now stops the start with exit code 3 and says to start v0.2.0 on
+it once; it is never opened as if it were empty. 19 fewer dependencies, no
+accepted advisories left, and a binary 30% smaller (8.2 MB to 5.7 MB on
+Windows).
+
+`GET /` lists the new features as `"features": ["signed_requests", "skip_deleted_to"]`.
 
 **`_changes` filtered by doc ids.** `POST /{db}/_changes?filter=_doc_ids`
 with `{"doc_ids": [...]}` (what PouchDB sends for

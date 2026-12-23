@@ -155,8 +155,8 @@ async function main() {
     fs.writeFileSync(path.join(badConf, "conf"), crypto.randomBytes(64));
     const confDamaged = await run({ NYXDB_DATA: badConf, NYXDB_ADDR: addr });
     check(
-      "a damaged sled store from before the upgrade exits 3 with one stderr line, no panic",
-      confDamaged.code === 3 && oneLine(confDamaged.stderr) && !panicked(confDamaged.output),
+      "a store from v0.1.8 or earlier exits 3 and says which version upgrades it",
+      confDamaged.code === 3 && oneLine(confDamaged.stderr) && confDamaged.stderr.includes("v0.2.0") && !panicked(confDamaged.output),
       `exit ${confDamaged.code}; stderr ${JSON.stringify(confDamaged.stderr.trim().slice(-300))}`
     );
   } finally {

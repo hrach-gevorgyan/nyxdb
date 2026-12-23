@@ -78,7 +78,7 @@ opened or is damaged, or `credentials.json` exists but can't be read
 `NYXDB_ADDR` (e.g. port already in use). A store counts as damaged when
 its file is empty, SQLite can't open it, or SQLite's `quick_check` at
 startup fails; NyxDB refuses to start rather than serve an empty store.
-A sled store from v0.1.8 or earlier that can't be copied counts too.
+A store from v0.1.8 or earlier (sled) is a `3` too: start v0.2.0 on it once.
 
 **Memory.** About 8 MB idle and 16 MB after 5,700 small docs; the page
 caches bound it. Attachment bytes never enter them (they are files, see
@@ -528,7 +528,7 @@ see `roadmap.md`.
 | Real PouchDB client, on 8.0.1 and 9.x | One-shot and `live:true` two-device sync; edits and deletions of already-synced docs stay conflict-free; batches over 100 docs and near the body limit; checkpoint resume across a restart | `test/integration/` (`POUCHDB=9` for 9.x) |
 | Revision history | `_bulk_get` `revs`/`latest`; `GET` `revs`/`revs_info`/`open_revs`/`rev`; long histories stay bounded | `test/revisions/` |
 | Concurrency | Concurrent writers to one doc keep every branch; `_changes` followers miss nothing under many writers | `test/concurrency/`, `test/changes_follow/` |
-| Durability and upgrades | Every acknowledged write survives a hard kill. Upgrades from the real v0.1.5, v0.1.7 and v0.1.8 binaries: the sled store is copied into SQLite while being killed again and again, attachments move to files, and restarts afterwards change nothing | `test/durability/`, `test/migration/`, `test/sled_upgrade/` |
+| Durability | Every acknowledged write survives a hard kill | `test/durability/` |
 | Devices | Signed requests: changed, redirected, repeated or badly timed ones are refused; the key is never sent; a removed device is cut off at once | `test/devices/` |
 | Offlog | Two devices and a new phone, the way Offlog syncs | `test/offlog/` |
 | Feeds | longpoll/continuous `heartbeat` and `timeout` | `test/feeds/` |

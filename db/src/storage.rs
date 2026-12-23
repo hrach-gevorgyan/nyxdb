@@ -710,26 +710,14 @@ pub type SharedRoot = Arc<Store>;
 
 /// Opens the store in `dir`, or says in one line why it can't be used —
 /// which `main` turns into exit code 3 ("the store can't be opened or is
-/// damaged"; Offlog then moves the folder aside and starts fresh). A sled
-/// store from v0.1.8 or earlier is imported first.
+/// damaged"; Offlog then moves the folder aside and starts fresh).
 pub fn open_store(dir: &Path, cache_bytes: usize) -> Result<Store, String> {
-    let (file, importing) = (dir.join("nyxdb.sqlite"), dir.join("importing.sqlite"));
+    let file = dir.join("nyxdb.sqlite");
     let io = |e: std::io::Error| format!("can't use the data folder {dir:?}: {e}");
     std::fs::create_dir_all(dir).map_err(io)?;
-    for leftover in ["", "-wal", "-shm"].map(|end| dir.join(format!("importing.sqlite{end}"))) {
-        if leftover.exists() {
-            std::fs::remove_file(&leftover).map_err(io)?;
-        }
-    }
-    if crate::import_sled::present(dir) {
-        if !file.exists() {
-            tracing::info!("upgrading the store in {dir:?} from sled to SQLite");
-            crate::import_sled::import(dir, &importing, cache_bytes)?;
-            std::fs::rename(&importing, &file).map_err(io)?;
-        }
-        if let Err(e) = crate::import_sled::set_aside(dir) {
-            tracing::warn!("the old sled store couldn't be moved to sled-backup (will retry at next start): {e}");
-        }
+    // Never opened as if it were empty. "conf" is a file of that old store.
+    if dir.join("conf").is_file() && !file.exists() {
+        return Err(format!("the store in {dir:?} is from NyxDB v0.1.8 or earlier: start v0.2.0 on it once to upgrade it"));
     }
     if std::fs::metadata(&file).is_ok_and(|m| m.len() == 0) {
         return Err(format!("the store in {dir:?} is damaged: its file is empty"));

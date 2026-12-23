@@ -135,8 +135,8 @@ Moving an existing app off CouchDB? See [doc/MIGRATING.md](doc/MIGRATING.md).
 - **Safe to leave running.** Request and connection limits, idle timeouts,
   bounded memory, and a store that refuses to start rather than serve damaged
   data.
-- **Upgrades itself.** Stores from older versions (including the sled-based
-  v0.1.x) are converted on the first start and verified entry by entry.
+- **Upgrades itself** from v0.2.0 on. A store from v0.1.x needs one start of
+  v0.2.0 first; NyxDB says so instead of starting empty.
 
 ## Benchmarks
 

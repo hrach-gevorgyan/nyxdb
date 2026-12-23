@@ -37,17 +37,11 @@ Shared helpers (config, `check`/`finish`, `spawnServer`) are in
 - `concurrency/` — many simultaneous writes to the same doc; every
   acknowledged revision must survive.
 
-## Durability and upgrades
+## Durability
 
 - `durability/` — spawns its own server, hard-kills it right after
   acknowledged writes, restarts it; every acknowledged write must
   survive. Needs the release binary (or `NYXDB_BIN`).
-- `migration/` — the real v0.1.7 binary (`NYXDB_OLD_BIN`; `run_all.js`
-  builds it from the tag) writes attachments; this build is killed twice
-  mid-migration; nothing is lost.
-- `sled_upgrade/` — own server: v0.1.8 (`NYXDB_OLD_BIN`) writes a sled
-  store; this build is killed over and over while copying it to SQLite;
-  everything a client can see is the same afterwards.
 
 ## Resources over time
 
@@ -119,7 +113,7 @@ setting (either works; default `testuser`/`testpass`).
 
 Suites that spawn their own server need the release binary (or
 `NYXDB_BIN`) and use these ports: startup 8297, memory 8295, att_memory 8289, att_disk 8291,
-migration 8287, durability
+devices 8293, offlog 8296, durability
 8299, ops 8292, checkpoint_resume 8298, large_batches 8294.
 
 Need a real CouchDB (not run by `run_all.js` or CI):
